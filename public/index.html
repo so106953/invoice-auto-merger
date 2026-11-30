@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="发票助手" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <title>出差发票助手 · Web App</title>
+  <link rel="stylesheet" href="/style.css" />
+  <!-- 原版无损 PDF 拼接 (pdf-lib) + 浏览器端 PDF 文本解析 (pdf.js) + 压缩包自动解压 (JSZip) -->
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
+</head>
+<body>
+  <div class="webapp-shell">
+    <!-- 顶部应用栏 -->
+    <header class="app-header">
+      <div class="header-left">
+        <div class="app-logo">发票</div>
+        <div>
+          <div class="app-title">出差发票助手</div>
+          <div class="app-sub">原版无损 · 轨迹排序 · 原文件预览 (v8)</div>
+        </div>
+      </div>
+      <div id="trip-status-chip" class="status-chip idle">待命</div>
+    </header>
+
+    <!-- 页面 1：行程与发票轨迹工作台 -->
+    <main id="view-trip" class="view active">
+      <!-- 自然语言指令输入卡 -->
+      <section class="card cmd-card">
+        <div class="cmd-input-row">
+          <input id="cmd-input" type="text" placeholder="说一句话开启或结束，如：下周一去上海出差 / 行程结束" />
+          <button id="btn-cmd-go" class="btn btn-primary">执行</button>
+        </div>
+        <div class="quick-chips">
+          <button class="chip" data-cmd="今天去上海出差">今天去上海出差</button>
+          <button class="chip" data-cmd="下周一去北京出差">下周一去北京出差</button>
+          <button class="chip" data-cmd="明天去深圳出差3天">明天去深圳出差3天</button>
+          <button class="chip chip-danger" data-cmd="行程结束">🛑 行程结束</button>
+        </div>
+      </section>
+
+      <!-- 无行程时的引导 -->
+      <section id="no-trip-card" class="card empty-card">
+        <div class="empty-emoji">✈️</div>
+        <div class="empty-title">暂无进行中的出差行程</div>
+        <div class="empty-desc">在上方输入如「下周一去上海出差」即可开启行程；期间同步邮箱或手动上传发票，自动按行踪轨迹排列（酒店跟当天、油票放最后）。</div>
+      </section>
+
+      <!-- 进行中行程面板 -->
+      <div id="active-trip-panel" class="hidden">
+        <section class="card trip-hero">
+          <div class="hero-top">
+            <div>
+              <div id="hero-title" class="hero-title">上海出差</div>
+              <div id="hero-meta" class="hero-meta">出发日期：2026-12-01</div>
+            </div>
+            <button id="btn-end-trip" class="btn btn-danger-outline btn-sm">🛑 行程结束封存</button>
+          </div>
+          <div id="summary-strip" class="summary-strip hidden"></div>
+          <div class="hero-actions">
+            <label class="btn btn-secondary upload-label">
+              📤 上传发票 / ZIP / 照片
+              <input id="file-picker" type="file" multiple hidden />
+            </label>
+            <button id="btn-sync-email" class="btn btn-secondary">📧 同步邮箱</button>
+            <button id="btn-resort" class="btn btn-secondary">🧭 轨迹排序</button>
+            <button id="btn-preview-merged" class="btn btn-secondary">📄 原文件预览合集</button>
+            <button id="btn-merge-export" class="btn btn-primary" style="grid-column: span 2;">⚡ 生成原版无损合并 PDF</button>
+          </div>
+          <!-- 合并完成后持久显示的下载 / 原文件预览 / 分享卡片 -->
+          <div id="merged-ready-card" class="merged-ready-card hidden"></div>
+        </section>
+
+        <!-- 发票轨迹列表（每张清晰标明日期与用途 + 手动调序按钮） -->
+        <section class="card list-card">
+          <div class="list-header">
+            <span>发票轨迹清单（<strong id="file-count">0</strong> 张）</span>
+            <span class="badge-lossless">🔒 原版不压缩不乱码</span>
+          </div>
+          <div id="invoice-list" class="invoice-list">
+            <div class="empty-inline">点击上方「📤 手动上传发票」或「📧 同步邮箱」添加发票</div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- 页面 2：已封存历史行程 -->
+    <main id="view-archive" class="view">
+      <section class="card">
+        <div class="section-title">📦 已归档封存的出差行程</div>
+        <div id="archive-list" class="archive-list">
+          <div class="empty-inline">暂无封存记录（说“行程结束”后将自动生成原版 PDF 与报销明细表归档至此）</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 页面 3：邮箱自动同步设置 -->
+    <main id="view-email" class="view">
+      <section class="card">
+        <div class="section-title">📧 邮箱 IMAP 自动拉取配置</div>
+        <p class="hint-text">配置后可在出差期间一键从邮箱拉取发票 PDF 附件（需部署到 Vercel 或配合本地后端运行 `/api/scan-email`；即使不配邮箱，手动上传、自动识别、轨迹排序与原版无损合并也可 100% 离线使用）。</p>
+
+        <div class="field">
+          <label>邮箱服务商预设</label>
+          <select id="em-preset">
+            <option value="imap.qq.com">QQ 邮箱 (imap.qq.com)</option>
+            <option value="imap.163.com">网易 163 邮箱 (imap.163.com)</option>
+            <option value="imap.exmail.qq.com">腾讯企业邮箱</option>
+            <option value="imap.qiye.aliyun.com">阿里企业邮箱</option>
+            <option value="imap.gmail.com">Gmail</option>
+            <option value="outlook.office365.com">Outlook / Office365</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>IMAP 服务器</label>
+          <input id="em-host" type="text" value="imap.qq.com" />
+        </div>
+        <div class="field">
+          <label>邮箱账号</label>
+          <input id="em-user" type="email" placeholder="yourname@qq.com" />
+        </div>
+        <div class="field">
+          <label>IMAP 授权码（仅保存在你的手机本地浏览器）</label>
+          <input id="em-pass" type="password" placeholder="请输入邮箱 IMAP 授权码" />
+        </div>
+        <div class="field">
+          <label>自动刷新邮箱频率（行程进行中自动静默扫描）</label>
+          <select id="em-poll-min">
+            <option value="0">关闭自动刷新（仅手动同步）</option>
+            <option value="1">每 1 分钟刷新一次</option>
+            <option value="3">每 3 分钟刷新一次</option>
+            <option value="5" selected>每 5 分钟刷新一次（推荐）</option>
+            <option value="10">每 10 分钟刷新一次</option>
+            <option value="30">每 30 分钟刷新一次</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label class="chk"><input id="em-only-kw" type="checkbox" checked /><span>仅抓取发票/行程/酒店/油票相关邮件</span></label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-test-email" class="btn btn-secondary" style="flex:1;">🔍 测试连接</button>
+          <button id="btn-save-email" class="btn btn-primary" style="flex:1.4;">💾 保存邮箱与刷新设置</button>
+        </div>
+      </section>
+
+      <section class="card" style="margin-top:12px;">
+        <div class="section-title">🔔 通知提醒与主屏版本更新</div>
+        <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v8)</button>
+        </div>
+        <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
+      </section>
+
+      <section class="card" style="margin-top:12px;">
+        <div class="section-title">📱 添加到手机主屏幕</div>
+        <p class="hint-text">
+          <strong>iPhone Safari：</strong>点底部「分享」→「添加到主屏幕」<br />
+          <strong>安卓 Chrome：</strong>点右上角菜单 →「安装应用 / 添加到主屏幕」
+        </p>
+      </section>
+    </main>
+
+    <!-- 全屏高清 PDF 预览弹窗 -->
+    <div id="preview-modal" class="preview-modal hidden">
+      <div class="preview-header">
+        <div class="preview-title-wrap">
+          <div id="preview-title" class="preview-title">发票预览</div>
+          <div id="preview-sub" class="preview-sub">共 0 页</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="btn-preview-download" class="btn btn-primary btn-sm hidden">⬇️ 下载PDF</button>
+          <button id="btn-close-preview" class="mini-btn">✕</button>
+        </div>
+      </div>
+      <div id="preview-pages" class="preview-pages">
+        <div class="empty-inline" style="color:#fff;">正在渲染高清预览...</div>
+      </div>
+    </div>
+
+    <!-- 底部原生风格 Tab 栏 -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-view="trip">
+        <span class="nav-icon">✈️</span>
+        <span class="nav-text">出差行程</span>
+      </button>
+      <button class="nav-item" data-view="archive">
+        <span class="nav-icon">📦</span>
+        <span class="nav-text">已封存</span>
+      </button>
+      <button class="nav-item" data-view="email">
+        <span class="nav-icon">📧</span>
+        <span class="nav-text">邮箱/设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/engine.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

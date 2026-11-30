@@ -1,0 +1,800 @@
+/**
+ * 出差发票 Web App 核心引擎（纯前端离线可用）
+ * - 自然语言出差指令解析（下周一去上海出差 / 12月5号去北京出差 / 行程结束）
+ * - PDF 文本提取（pdf.js）+ 8 类发票识别 + 日期/时间/金额/酒店名提取
+ * - 行踪轨迹排序铁律：当天交通（过路费/高铁/打车/行程单）→ 当天酒店发票+配对水单；油票统一置底
+ * - 原版无损合并（pdf-lib PDFDocument.copyPages，零重绘、不压缩、不乱码）
+ * - IndexedDB 本地持久化（手机刷新/关闭不丢数据）
+ */
+
+(function (globalScope) {
+  const CATEGORY_META = {
+    toll: { label: "过路费", icon: "🛣️", order: 10 },
+    train: { label: "高铁/机票", icon: "🚄", order: 20 },
+    taxi: { label: "打车发票", icon: "🚕", order: 30 },
+    taxi_itinerary: { label: "打车行程单", icon: "🗺️", order: 35 },
+    other: { label: "其他发票", icon: "📄", order: 40 },
+    hotel_invoice: { label: "酒店发票", icon: "🏨", order: 80 },
+    hotel_folio: { label: "酒店水单", icon: "🧾", order: 85 },
+    fuel: { label: "油票(置底)", icon: "⛽", order: 999 },
+  };
+
+  const WEEKDAY_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7 };
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function formatDateYMD(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function addDays(d, days) {
+    const res = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    res.setDate(res.getDate() + days);
+    return res;
+  }
+
+  function naturalCompare(a, b) {
+    return String(a || "").localeCompare(String(b || ""), "zh-CN", { numeric: true, sensitivity: "base" });
+  }
+
+  /**
+   * 1. 自然语言出差指令解析
+   */
+  function parseTripCommand(text, todayDate) {
+    const raw = (text || "").trim();
+    const now = todayDate ? new Date(todayDate) : new Date();
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!raw) return { action: "unknown", error: "请输入出差指令" };
+
+    const endKws = ["行程结束", "结束行程", "出差结束", "结束出差", "归档封存", "封存行程", "报销完成"];
+    if (endKws.some((k) => raw.includes(k))) {
+      return { action: "end" };
+    }
+
+    let startD = null;
+    const mYmd = raw.match(/(20\d{2})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*[日号]?/);
+    if (mYmd) {
+      startD = new Date(parseInt(mYmd[1], 10), parseInt(mYmd[2], 10) - 1, parseInt(mYmd[3], 10));
+    }
+    if (!startD) {
+      const mMd = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?/);
+      if (mMd) {
+        const mm = parseInt(mMd[1], 10) - 1;
+        const dd = parseInt(mMd[2], 10);
+        let cand = new Date(base.getFullYear(), mm, dd);
+        if ((base - cand) / 86400000 > 30) cand = new Date(base.getFullYear() + 1, mm, dd);
+        startD = cand;
+      }
+    }
+    if (!startD) {
+      const mDay = raw.match(/(?:本月|这个月|下个月|下月)?(\d{1,2})\s*号/);
+      if (mDay) {
+        const dd = parseInt(mDay[1], 10);
+        let yy = base.getFullYear();
+        let mm = base.getMonth();
+        if (raw.includes("下月") || raw.includes("下个月")) {
+          mm += 1;
+          if (mm > 11) { mm = 0; yy += 1; }
+        }
+        let cand = new Date(yy, mm, dd);
+        if (cand < base && !raw.includes("下月") && !raw.includes("下个月") && (base - cand) / 86400000 > 7) {
+          mm += 1;
+          if (mm > 11) { mm = 0; yy += 1; }
+          cand = new Date(yy, mm, dd);
+        }
+        startD = cand;
+      }
+    }
+    if (!startD) {
+      const mWk = raw.match(/(下周|下星期|本周|这周|这星期|周|星期)([一二三四五六日天1-7])/);
+      if (mWk) {
+        const prefix = mWk[1];
+        const targetWd = WEEKDAY_MAP[mWk[2]]; // 1..7
+        const curWd = base.getDay() === 0 ? 7 : base.getDay();
+        const mondayThisWeek = addDays(base, 1 - curWd);
+        if (prefix === "下周" || prefix === "下星期") {
+          startD = addDays(mondayThisWeek, 7 + targetWd - 1);
+        } else if (prefix === "本周" || prefix === "这周" || prefix === "这星期") {
+          startD = addDays(mondayThisWeek, targetWd - 1);
+        } else {
+          const delta = (targetWd - curWd + 7) % 7;
+          startD = addDays(base, delta);
+        }
+      }
+    }
+    if (!startD) {
+      if (raw.includes("大后天")) startD = addDays(base, 3);
+      else if (raw.includes("后天")) startD = addDays(base, 2);
+      else if (raw.includes("明天")) startD = addDays(base, 1);
+      else startD = base;
+    }
+
+    let endDateStr = "";
+    const mDur = raw.match(/(\d{1,2})\s*天/);
+    if (mDur) {
+      const days = Math.max(1, parseInt(mDur[1], 10));
+      endDateStr = formatDateYMD(addDays(startD, days - 1));
+    }
+
+    let destination = "出差行程";
+    const mDest = raw.match(/(?:去|到|赴|前往|出差去|出差到)\s*([\u4e00-\u9fa5A-Za-z]{2,12}?)(?:出差|公干|开会|参会|拜访|办事|，|,|。|$)/);
+    if (mDest) {
+      destination = mDest[1].trim();
+    } else {
+      const mDest2 = raw.match(/([\u4e00-\u9fa5]{2,8})出差/);
+      if (mDest2) {
+        const cleaned = mDest2[1].replace(/^(?:我|准备|计划|打算|要|明天|后天|今天|下周[一二三四五六日天]|本周[一二三四五六日天]|\d+号|\d+月\d+[日号])+/, "");
+        if (cleaned) destination = cleaned;
+      }
+    }
+
+    return {
+      action: "start",
+      destination,
+      start_date: formatDateYMD(startD),
+      end_date: endDateStr,
+      raw_command: raw,
+    };
+  }
+
+  /**
+   * 2. 发票文本分析（分类、日期、时间、金额、酒店名）
+   */
+  function normalizeDateStr(y, m, d) {
+    const yi = parseInt(y, 10), mi = parseInt(m, 10), di = parseInt(d, 10);
+    if (yi >= 2000 && yi <= 2099 && mi >= 1 && mi <= 12 && di >= 1 && di <= 31) {
+      return `${yi}-${pad2(mi)}-${pad2(di)}`;
+    }
+    return "";
+  }
+
+  function extractDateAndTime(text, filename, extraContext, category) {
+    const rawAll = `${text || ""}\n${filename || ""}\n${extraContext || ""}`;
+    // 关键修复：中国电子发票在 pdf.js 中常被拆成单字带空格（如 "开 票 日 期 ： 2 0 2 6 年 1 1 月 3 0 日"）
+    // 生成去空白紧凑版文本，彻底解决逐字空格导致日期与关键词匹配失败的问题
+    const nospace = rawAll.replace(/[\s\u00A0\u3000]+/g, "");
+    const compact = rawAll.replace(/[ \t]+/g, " ");
+
+    let eventTime = "";
+    const timePats = [
+      /(?:发车时间|上车时间|乘车时间|出口时间|通行时间|开票时间|交易时间)[:：]?(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?)?(\d{1,2}:\d{2})/,
+      /\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?(\d{1,2}:\d{2})/,
+    ];
+    for (const tp of timePats) {
+      const tm = nospace.match(tp) || compact.match(tp);
+      if (tm) {
+        const [hh, mm] = tm[1].split(":").map((x) => parseInt(x, 10));
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+          eventTime = `${pad2(hh)}:${pad2(mm)}`;
+          break;
+        }
+      }
+    }
+
+    const travelPats = [
+      /(?:乘车日期|发车日期|出行日期|通行日期|上车时间|交易日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+    ];
+    const hotelPats = [
+      /(?:入住日期|离店日期|结账日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+    ];
+    const issuePats = [
+      /开票日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /填开日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /制单日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /申请(?:开票)?(?:日期|时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+    ];
+
+    // 按发票类型决定日期提取优先级：交通优先出行/通行日，酒店优先入住/离店日，避免补开发票打乱真实行踪轨迹
+    let orderedPats;
+    if (category === "hotel_invoice" || category === "hotel_folio") {
+      orderedPats = [...hotelPats, ...issuePats, ...travelPats];
+    } else if (category === "fuel") {
+      orderedPats = [...issuePats, ...travelPats, ...hotelPats];
+    } else {
+      orderedPats = [...travelPats, ...hotelPats, ...issuePats];
+    }
+
+    for (const pat of orderedPats) {
+      const m = nospace.match(pat);
+      if (m) {
+        const dt = normalizeDateStr(m[1], m[2], m[3]);
+        if (dt) return { date: dt, time: eventTime, date_source: "出行/开票日期" };
+      }
+    }
+    const anyDate = nospace.match(/(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+    if (anyDate) {
+      const dt = normalizeDateStr(anyDate[1], anyDate[2], anyDate[3]);
+      if (dt) return { date: dt, time: eventTime, date_source: "正文日期" };
+    }
+    const fnDate = `${filename || ""} ${extraContext || ""}`.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/);
+    if (fnDate) {
+      const dt = normalizeDateStr(fnDate[1], fnDate[2], fnDate[3]);
+      if (dt) return { date: dt, time: eventTime, date_source: "文件名/上下文日期" };
+    }
+    // 兜底：解析 PDF Metadata 的 D:YYYYMMDDHHMMSS
+    const pdfMetaDate = rawAll.match(/D:(20\d{2})(\d{2})(\d{2})(?:(\d{2})(\d{2}))?/);
+    if (pdfMetaDate) {
+      const dt = normalizeDateStr(pdfMetaDate[1], pdfMetaDate[2], pdfMetaDate[3]);
+      const tm = pdfMetaDate[4] && pdfMetaDate[5] ? `${pdfMetaDate[4]}:${pdfMetaDate[5]}` : eventTime;
+      if (dt) return { date: dt, time: tm, date_source: "PDF元数据日期" };
+    }
+    // 兜底：解析邮件 RFC2822 英文日期（如 "30 Nov 2026 12:05:06"）
+    const enMonths = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const rfcDate = rawAll.match(/\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(20\d{2})(?:\s+(\d{1,2}):(\d{2}))?/i);
+    if (rfcDate) {
+      const mo = enMonths[rfcDate[2].toLowerCase()];
+      const dt = normalizeDateStr(rfcDate[3], mo, rfcDate[1]);
+      const tm = rfcDate[4] && rfcDate[5] ? `${pad2(parseInt(rfcDate[4], 10))}:${rfcDate[5]}` : eventTime;
+      if (dt) return { date: dt, time: tm, date_source: "邮件/压缩包时间" };
+    }
+    return { date: "", time: eventTime, date_source: "未识别日期" };
+  }
+
+  function extractAmount(text, extraContext) {
+    const nospace = `${text || ""}\n${extraContext || ""}`.replace(/[\s\u00A0\u3000]+/g, "");
+    const pats = [
+      /(?:价税合计|小写|合计金额|实付金额|总金额|发票金额|共计|票价|应付金额)[^\d￥¥]{0,16}[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
+      /[￥¥](\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
+      /(\d{1,6}\.\d{1,2})元/g,
+    ];
+    for (const pat of pats) {
+      const matches = [...nospace.matchAll(pat)];
+      if (matches.length) {
+        const val = parseFloat(matches[matches.length - 1][1].replace(/,/g, ""));
+        if (val > 0 && val < 1000000) return Math.round(val * 100) / 100;
+      }
+    }
+    return null;
+  }
+
+  function extractHotelKey(text, filename) {
+    const combined = `${filename || ""}\n${text || ""}`.replace(/[\s\u00A0\u3000]+/g, "");
+    const m = combined.match(/([\u4e00-\u9fa5A-Za-z0-9]{2,16}(?:酒店|宾馆|旅馆|客栈|民宿|饭店|公寓|假日|全季|亚朵|汉庭|如家|维也纳|桔子|希尔顿|万豪|洲际))/);
+    if (!m) return "";
+    return m[1].replace(/^(?:名称|销方名称|销售方|发票|水单|账单|明细|酒店|住宿)[:：\s_-]*/, "").slice(0, 12);
+  }
+
+  function classifyInvoiceText(text, filename, extraContext) {
+    const fn = String(filename || "").toLowerCase();
+    const rawTextNoSpace = String(text || "").replace(/[\s\u00A0\u3000]+/g, "");
+    const full = `${filename || ""}${rawTextNoSpace}${String(extraContext || "").replace(/[\s\u00A0\u3000]+/g, "")}`;
+    const fullLower = full.toLowerCase();
+
+    const fuelKws = ["成品油", "汽油", "柴油", "车用乙醇汽油", "92#", "95#", "98#", "0#柴油", "中国石化", "中石化", "中国石油", "中石油", "中国海油", "加油站", "加油费", "油票", "油费", "燃油费"];
+    if (fuelKws.some((k) => full.includes(k))) return "fuel";
+
+    const folioKws = ["水单", "宾客账单", "消费明细", "住宿明细", "结账单", "入住登记", "客账单", "离店结算", "房费明细", "guestfolio", "folio", "账单明细"];
+    const hotelKws = ["住宿服务", "住宿费", "酒店", "宾馆", "旅馆", "客栈", "民宿", "房费", "全季", "亚朵", "汉庭", "如家", "维也纳", "希尔顿", "万豪", "桔子", "华住"];
+    const isFolio = folioKws.some((k) => fullLower.includes(k));
+    const isHotel = hotelKws.some((k) => full.includes(k));
+
+    if (isFolio && (isHotel || full.includes("水单") || full.includes("房号") || full.includes("离店"))) {
+      if ((rawTextNoSpace.includes("电子发票") || rawTextNoSpace.includes("增值税")) && !fn.includes("水单") && !fn.includes("账单") && !rawTextNoSpace.includes("水单")) {
+        return "hotel_invoice";
+      }
+      return "hotel_folio";
+    }
+    if (isHotel) return "hotel_invoice";
+
+    const tollKws = ["通行费", "车辆通行费", "收费公路", "高速公路", "高速费", "过路费", "路桥费", "路桥", "etc", "入口站", "出口站", "通行日期", "票根", "人工收费", "txffp", "车牌号", "收费站"];
+    // 票根网通行费电子发票专属命名格式：如 G0002310010_831a838bddbc17cd10a22d09ce15d9dd.pdf
+    // 或压缩包/文件名中带车牌号（如 苏EP9550_...）
+    const plateRe = /[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}/;
+    if (tollKws.some((k) => fullLower.includes(k)) || /^g\d{8,14}_[0-9a-f]{16,}/i.test(fn) || plateRe.test(full)) return "toll";
+
+    const trainKws = ["铁路电子客票", "铁路旅客", "电子客票", "高铁", "动车", "二等座", "一等座", "商务座", "硬卧", "软卧", "12306", "火车票", "中国铁路", "检票口", "航空运输电子客票", "机票", "航班号", "登机牌"];
+    if (trainKws.some((k) => full.includes(k)) || /\b[GDCZTK]\d{1,4}\b/.test(text || "")) return "train";
+
+    const taxiItinKws = ["行程报销单", "出行行程单", "网约车行程单", "高德打车行程", "滴滴出行行程", "行程单", "上车地点", "下车地点"];
+    const taxiKws = ["打车", "出租车", "网约车", "滴滴", "高德打车", "曹操出行", "t3出行", "享道出行", "首汽约车", "客运服务", "旅客运输服务", "乘车人"];
+    if (taxiItinKws.some((k) => fullLower.includes(k))) return "taxi_itinerary";
+    if (taxiKws.some((k) => fullLower.includes(k))) return "taxi";
+
+    return "other";
+  }
+
+  function analyzeInvoiceMeta(text, filename, extraContext) {
+    const category = classifyInvoiceText(text, filename, extraContext);
+    const dt = extractDateAndTime(text, filename, extraContext, category);
+    const amount = extractAmount(text, extraContext);
+    const hotelKey = category === "hotel_invoice" || category === "hotel_folio" ? extractHotelKey(text, filename) : "";
+    const meta = CATEGORY_META[category] || CATEGORY_META.other;
+    return {
+      category,
+      category_label: meta.label,
+      category_icon: meta.icon,
+      date: dt.date,
+      time: dt.time,
+      date_source: dt.date_source,
+      amount,
+      hotel_key: hotelKey,
+    };
+  }
+
+  /**
+   * 3. 发票按行踪轨迹排序（酒店跟当天交通下方，油票统一置底）
+   */
+  function pairDayHotels(hotels) {
+    const invoices = hotels.filter((x) => x.invoice.category === "hotel_invoice");
+    const folios = hotels.filter((x) => x.invoice.category === "hotel_folio");
+    invoices.sort((a, b) => (a.invoice.time || "99:99").localeCompare(b.invoice.time || "99:99") || naturalCompare(a.name, b.name));
+    folios.sort((a, b) => (a.invoice.time || "99:99").localeCompare(b.invoice.time || "99:99") || naturalCompare(a.name, b.name));
+
+    const used = new Set();
+    const out = [];
+    for (const inv of invoices) {
+      out.push(inv);
+      const matched = [];
+      folios.forEach((fol, idx) => {
+        if (used.has(idx)) return;
+        const hk1 = inv.invoice.hotel_key || "";
+        const hk2 = fol.invoice.hotel_key || "";
+        const nameMatch = hk1 && hk2 && (hk1.includes(hk2) || hk2.includes(hk1));
+        const amtMatch = inv.invoice.amount != null && fol.invoice.amount != null && Math.abs(inv.invoice.amount - fol.invoice.amount) < 0.05;
+        if (nameMatch || amtMatch) matched.push(idx);
+      });
+      if (!matched.length && invoices.length === 1) {
+        folios.forEach((_, idx) => { if (!used.has(idx)) matched.push(idx); });
+      }
+      matched.forEach((idx) => { used.add(idx); out.push(folios[idx]); });
+    }
+    folios.forEach((fol, idx) => { if (!used.has(idx)) out.push(fol); });
+    return out;
+  }
+
+  function sortInvoicesByItinerary(files) {
+    const fuels = [];
+    const byDay = new Map();
+
+    for (const item of files) {
+      const cat = (item.invoice && item.invoice.category) || "other";
+      if (cat === "fuel") {
+        fuels.push(item);
+      } else {
+        const key = (item.invoice && item.invoice.date) || "9999-99-99";
+        if (!byDay.has(key)) byDay.set(key, []);
+        byDay.get(key).push(item);
+      }
+    }
+
+    const sorted = [];
+    const days = [...byDay.keys()].sort();
+
+    for (const day of days) {
+      const group = byDay.get(day);
+      const transports = group.filter((x) => x.invoice.category !== "hotel_invoice" && x.invoice.category !== "hotel_folio");
+      const hotels = group.filter((x) => x.invoice.category === "hotel_invoice" || x.invoice.category === "hotel_folio");
+
+      transports.sort((a, b) => {
+        const ta = a.invoice.time || "";
+        const tb = b.invoice.time || "";
+        if (ta && tb && ta !== tb) return ta.localeCompare(tb);
+        if (ta && !tb) return -1;
+        if (!ta && tb) return 1;
+        const oa = (CATEGORY_META[a.invoice.category] || CATEGORY_META.other).order;
+        const ob = (CATEGORY_META[b.invoice.category] || CATEGORY_META.other).order;
+        if (oa !== ob) return oa - ob;
+        return naturalCompare(a.name, b.name);
+      });
+
+      sorted.push(...transports, ...pairDayHotels(hotels));
+    }
+
+    fuels.sort((a, b) => {
+      const da = a.invoice.date || "9999-99-99";
+      const db = b.invoice.date || "9999-99-99";
+      if (da !== db) return da.localeCompare(db);
+      return naturalCompare(a.name, b.name);
+    });
+    sorted.push(...fuels);
+    return sorted;
+  }
+
+  function computeSummary(files) {
+    let reimbursable = 0;
+    const byCategory = {};
+    for (const f of files) {
+      const cat = (f.invoice && f.invoice.category) || "other";
+      const meta = CATEGORY_META[cat] || CATEGORY_META.other;
+      if (!byCategory[cat]) byCategory[cat] = { label: meta.label, icon: meta.icon, count: 0, amount: 0 };
+      byCategory[cat].count += 1;
+      const amt = f.invoice && f.invoice.amount;
+      if (typeof amt === "number" && !Number.isNaN(amt)) {
+        byCategory[cat].amount = Math.round((byCategory[cat].amount + amt) * 100) / 100;
+        if (cat !== "hotel_folio" && cat !== "taxi_itinerary") {
+          reimbursable = Math.round((reimbursable + amt) * 100) / 100;
+        }
+      }
+    }
+    return { total_files: files.length, reimbursable_amount: reimbursable, by_category: byCategory };
+  }
+
+  function buildReimbursementCsv(files) {
+    const header = ["序号", "日期", "时间", "用途分类", "金额(元)", "来源", "文件名", "备注"];
+    const rows = [header];
+    files.forEach((f, idx) => {
+      const inv = f.invoice || {};
+      const meta = CATEGORY_META[inv.category] || CATEGORY_META.other;
+      const note =
+        inv.category === "hotel_folio" || inv.category === "taxi_itinerary"
+          ? "辅助凭证(不重复计入总额)"
+          : inv.category === "fuel"
+          ? "油票置底"
+          : "";
+      rows.push([
+        idx + 1,
+        inv.date || "未识别",
+        inv.time || "",
+        meta.label,
+        typeof inv.amount === "number" ? inv.amount.toFixed(2) : "",
+        f.source === "email" ? "邮箱同步" : "手动上传",
+        f.name || "",
+        note,
+      ]);
+    });
+    return "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  }
+
+  /**
+   * 4. 浏览器端文本提取（pdf.js）与原版无损合并（pdf-lib）
+   */
+  function bytesToLatin1Safe(u8) {
+    if (typeof TextDecoder !== "undefined") {
+      try {
+        return new TextDecoder("latin1").decode(u8);
+      } catch (_) {}
+    }
+    const chunks = [];
+    for (let i = 0; i < u8.length; i += 4096) {
+      chunks.push(String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + 4096, u8.length))));
+    }
+    return chunks.join("");
+  }
+
+  function extractPdfRawCreationHint(arrayBuffer) {
+    try {
+      const u8 = new Uint8Array(arrayBuffer);
+      let scanStr = "";
+      if (u8.length <= 524288) {
+        scanStr = bytesToLatin1Safe(u8);
+      } else {
+        scanStr = bytesToLatin1Safe(u8.subarray(0, 131072)) + "\n" + bytesToLatin1Safe(u8.subarray(u8.length - 131072));
+      }
+      const hints = [];
+      const m1 = scanStr.match(/D:(20\d{2})(\d{2})(\d{2})(?:(\d{2})(\d{2}))?/);
+      if (m1) hints.push(m1[0]);
+      const m2 = scanStr.match(/(20\d{2})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+      if (m2) hints.push(`${m2[1]}-${m2[2]}-${m2[3]} ${m2[4]}:${m2[5]}`);
+      return hints.join(" ");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function extractPdfTextInBrowser(arrayBuffer) {
+    const rawDateHint = extractPdfRawCreationHint(arrayBuffer);
+    if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
+    if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+    }
+    const copy = arrayBuffer.slice(0);
+    const loadingTask = globalScope.pdfjsLib.getDocument({
+      data: copy,
+      cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/",
+      cMapPacked: true,
+      standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/",
+    });
+    const pdf = await loadingTask.promise;
+    const maxPages = Math.min(pdf.numPages, 2);
+    const parts = [];
+    for (let i = 1; i <= maxPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      parts.push(content.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join(""));
+    }
+    // 补充 PDF Info 元数据（CreationDate/ModDate/Title/Subject），对无文字层/轮廓字体发票极其有效
+    try {
+      const meta = await pdf.getMetadata();
+      const info = (meta && meta.info) || {};
+      const metaLine = [info.Title, info.Subject, info.Author, info.Creator, info.CreationDate, info.ModDate, rawDateHint]
+        .filter(Boolean)
+        .join(" ");
+      if (metaLine) parts.push(metaLine);
+    } catch (_) {
+      if (rawDateHint) parts.push(rawDateHint);
+    }
+    return { text: parts.join("\n"), pageCount: pdf.numPages };
+  }
+
+  async function mergeInvoicesLossless(fileRecords) {
+    if (!globalScope.PDFLib) throw new Error("PDF 合并引擎正在加载，请稍后重试");
+    const { PDFDocument } = globalScope.PDFLib;
+    const mergedPdf = await PDFDocument.create();
+    let totalPages = 0;
+    const skipped = [];
+
+    for (const rec of fileRecords) {
+      try {
+        const srcDoc = await PDFDocument.load(rec.buffer, { ignoreEncryption: false });
+        const pageIndices = srcDoc.getPageIndices();
+        const copiedPages = await mergedPdf.copyPages(srcDoc, pageIndices);
+        copiedPages.forEach((p) => {
+          mergedPdf.addPage(p);
+          totalPages += 1;
+        });
+      } catch (err) {
+        skipped.push({ name: rec.name, reason: err.message || "加密或损坏" });
+      }
+    }
+    if (totalPages === 0) throw new Error("没有可合并的有效 PDF 页面");
+    const bytes = await mergedPdf.save({ useObjectStreams: false });
+    return { bytes, totalPages, skipped };
+  }
+
+  /**
+   * 5. IndexedDB 本地持久化存储（v2：元数据与大体积二进制拆分，大幅提速并降低内存占用）
+   */
+  const DB_NAME = "InvoiceWebAppDB";
+  const DB_VER = 2;
+
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VER);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+        if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function dbGet(key, fallback = null) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readonly");
+      const req = tx.objectStore("kv").get(key);
+      req.onsuccess = () => resolve(req.result !== undefined ? req.result : fallback);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function dbSet(key, value) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function blobGet(key) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("blobs", "readonly");
+      const req = tx.objectStore("blobs").get(key);
+      req.onsuccess = () => resolve(req.result !== undefined ? req.result : null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function blobSet(key, data) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("blobs", "readwrite");
+      tx.objectStore("blobs").put(data, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function blobDelete(key) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("blobs", "readwrite");
+      tx.objectStore("blobs").delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function sha256Hex(arrayBuffer) {
+    const digest = await crypto.subtle.digest("SHA-256", arrayBuffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function decodeZipEntryName(bytes) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (_) {
+      try {
+        return new TextDecoder("gb18030").decode(bytes);
+      } catch (_) {
+        return new TextDecoder("latin1").decode(bytes);
+      }
+    }
+  }
+
+  function isPdfBuffer(buf) {
+    if (!buf || buf.byteLength < 5) return false;
+    const u8 = new Uint8Array(buf, 0, Math.min(16, buf.byteLength));
+    const head = String.fromCharCode(...u8).trimStart();
+    return head.startsWith("%PDF-");
+  }
+
+  function isZipBuffer(buf) {
+    if (!buf || buf.byteLength < 4) return false;
+    const u8 = new Uint8Array(buf, 0, 4);
+    return u8[0] === 0x50 && u8[1] === 0x4b && (u8[2] === 0x03 || u8[2] === 0x05);
+  }
+
+  function isJpgBuffer(buf) {
+    if (!buf || buf.byteLength < 3) return false;
+    const u8 = new Uint8Array(buf, 0, 3);
+    return u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff;
+  }
+
+  function isPngBuffer(buf) {
+    if (!buf || buf.byteLength < 8) return false;
+    const u8 = new Uint8Array(buf, 0, 8);
+    return u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47;
+  }
+
+  function detectFileMagic(buf) {
+    if (isZipBuffer(buf)) return "zip";
+    if (isPdfBuffer(buf)) return "pdf";
+    if (isJpgBuffer(buf)) return "jpg";
+    if (isPngBuffer(buf)) return "png";
+    return "unknown";
+  }
+
+  async function convertImageToPdfBuffer(arrayBuffer, kind) {
+    if (!globalScope.PDFLib) throw new Error("PDF 引擎正在加载，请稍后重试");
+    const { PDFDocument } = globalScope.PDFLib;
+    const pdfDoc = await PDFDocument.create();
+    const img = kind === "png" ? await pdfDoc.embedPng(arrayBuffer) : await pdfDoc.embedJpg(arrayBuffer);
+    // 保持原图宽高比，按 A4 宽度（595pt）等比缩放页面尺寸，零重绘压缩
+    const maxW = 595.28;
+    const scale = img.width > maxW ? maxW / img.width : 1;
+    const pageW = Math.max(100, img.width * scale);
+    const pageH = Math.max(100, img.height * scale);
+    const page = pdfDoc.addPage([pageW, pageH]);
+    page.drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
+    const bytes = await pdfDoc.save({ useObjectStreams: false });
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  }
+
+  function cleanMaybeEncodedName(name) {
+    const raw = String(name || "").trim();
+    if (raw.startsWith("=?") && /[?][Qq][?]/.test(raw)) {
+      const body = raw.replace(/^=\?[^?]+\?[Qq]\?/, "").replace(/\?=$/, "");
+      try {
+        const pct = body.replace(/=([0-9A-Fa-f]{2})/g, "%$1").replace(/_/g, " ");
+        return decodeURIComponent(pct).trim() || raw;
+      } catch (_) {}
+    }
+    return raw;
+  }
+
+  function formatZipEntryDate(dt) {
+    if (!(dt instanceof Date) || Number.isNaN(dt.getTime())) return "";
+    const y = dt.getFullYear();
+    if (y < 2000 || y > 2099) return "";
+    return `${y}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  }
+
+  async function extractPdfsFromZipBuffer(arrayBuffer, archiveName, depth = 0) {
+    if (!globalScope.JSZip || depth > 3) return [];
+    const out = [];
+    const metaByStem = new Map();
+    const metaByDir = new Map();
+    const allMetaHints = [];
+    const pendingPdfs = [];
+    const zip = await globalScope.JSZip.loadAsync(arrayBuffer, { decodeFileName: decodeZipEntryName });
+    const entries = Object.values(zip.files);
+    for (const entry of entries) {
+      if (entry.dir) continue;
+      const norm = String(entry.name || "").replace(/\\/g, "/");
+      const parts = norm.split("/");
+      const base = parts[parts.length - 1] || "";
+      const parentDir = parts.slice(0, -1).join("/");
+      if (norm.includes("__MACOSX") || base.startsWith(".") || base.startsWith("._")) continue;
+      const lower = base.toLowerCase();
+
+      // 同压缩包内 XML/TXT/JSON 文件包含数电/票根明文信息，按同名/同目录精准映射
+      if (lower.endsWith(".xml") || lower.endsWith(".txt") || lower.endsWith(".json")) {
+        try {
+          const rawU8 = await entry.async("uint8array");
+          const decoded = decodeZipEntryName(rawU8.subarray(0, Math.min(32768, rawU8.length)));
+          const cleaned = decoded.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
+          if (cleaned) {
+            const entryHint = `${base} ${cleaned}`;
+            const stem = lower.replace(/\.[^.]+$/, "");
+            if (!metaByStem.has(stem)) metaByStem.set(stem, []);
+            metaByStem.get(stem).push(entryHint);
+            if (!metaByDir.has(parentDir)) metaByDir.set(parentDir, []);
+            metaByDir.get(parentDir).push(entryHint);
+            allMetaHints.push(entryHint);
+          }
+        } catch (_) {}
+        continue;
+      }
+
+      if (/\.(jpg|jpeg|png|gif|ofd|xlsx|xls|doc|docx)$/i.test(lower)) continue;
+
+      try {
+        const innerBuf = await entry.async("arraybuffer");
+        const magic = detectFileMagic(innerBuf);
+        if (magic === "zip" || lower.endsWith(".zip")) {
+          const nested = await extractPdfsFromZipBuffer(innerBuf, base, depth + 1);
+          out.push(...nested);
+        } else if (magic === "pdf") {
+          const pdfName = lower.endsWith(".pdf") ? base : `${base}.pdf`;
+          pendingPdfs.push({
+            name: pdfName,
+            stem: lower.replace(/\.[^.]+$/, ""),
+            parentDir,
+            buffer: innerBuf,
+            from_archive: archiveName,
+            zip_inner_path: norm,
+            zip_entry_date: formatZipEntryDate(entry.date),
+          });
+        }
+      } catch (_) {}
+    }
+    const joinedAll = allMetaHints.join(" ").slice(0, 3000);
+    for (const p of pendingPdfs) {
+      const stemHits = metaByStem.get(p.stem);
+      const dirHits = metaByDir.get(p.parentDir);
+      const sameDirPdfCount = pendingPdfs.filter((x) => x.parentDir === p.parentDir).length;
+      if (stemHits && stemHits.length) {
+        p.zip_meta_text = stemHits.join(" ").slice(0, 3000);
+      } else if (dirHits && dirHits.length && sameDirPdfCount === 1) {
+        p.zip_meta_text = dirHits.join(" ").slice(0, 3000);
+      } else if (pendingPdfs.length === 1) {
+        p.zip_meta_text = joinedAll;
+      } else {
+        p.zip_meta_text = "";
+      }
+      delete p.stem;
+      delete p.parentDir;
+      out.push(p);
+    }
+    return out;
+  }
+
+  const exported = {
+    CATEGORY_META,
+    formatLocalDateYMD: formatDateYMD,
+    parseTripCommand,
+    analyzeInvoiceMeta,
+    sortInvoicesByItinerary,
+    computeSummary,
+    buildReimbursementCsv,
+    extractPdfTextInBrowser,
+    extractPdfsFromZipBuffer,
+    detectFileMagic,
+    convertImageToPdfBuffer,
+    cleanMaybeEncodedName,
+    mergeInvoicesLossless,
+    dbGet,
+    dbSet,
+    blobGet,
+    blobSet,
+    blobDelete,
+    sha256Hex,
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = exported;
+  } else {
+    globalScope.InvoiceEngine = exported;
+  }
+})(typeof window !== "undefined" ? window : globalThis);
