@@ -360,6 +360,7 @@
 
       const card = document.createElement("div");
       card.className = "inv-item";
+      card.dataset.fileIdx = String(idx);
       const opts = CAT_OPTS.map(
         (o) => `<option value="${o.value}" ${inv.category === o.value ? "selected" : ""}>${o.label}</option>`
       ).join("");
@@ -369,6 +370,7 @@
       const amtVal = typeof inv.amount === "number" && !Number.isNaN(inv.amount) ? inv.amount.toFixed(2) : "";
       card.innerHTML = `
         <div class="inv-row-top">
+          <span class="drag-handle" title="长按或拖动此手柄自由调序">⋮⋮</span>
           <span class="idx-dot">${idx + 1}</span>
           <span class="date-pill">📅 ${esc(inv.date || "未识别")}${inv.time ? " " + esc(inv.time) : ""}</span>
           <select class="cat-select">${opts}</select>
@@ -454,6 +456,174 @@
 
       listEl.appendChild(card);
     });
+    bindLongPressDrag(listEl);
+  }
+
+  let _dragBoundEl = null;
+  function bindLongPressDrag(listEl) {
+    if (_dragBoundEl === listEl) return;
+    _dragBoundEl = listEl;
+
+    let timer = null;
+    let dragging = false;
+    let fromIdx = -1;
+    let sourceCard = null;
+    let ghost = null;
+    let placeholder = null;
+    let startX = 0;
+    let startY = 0;
+    let offsetY = 0;
+    let lastClientY = 0;
+    let autoScrollRaf = null;
+
+    const getPoint = (e) => (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+    };
+
+    const updatePlaceholderPosition = (clientY) => {
+      if (!placeholder) return;
+      const cards = Array.from(listEl.querySelectorAll(".inv-item")).filter((el) => el !== sourceCard);
+      let inserted = false;
+      for (const c of cards) {
+        const rect = c.getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) {
+          listEl.insertBefore(placeholder, c);
+          inserted = true;
+          break;
+        }
+      }
+      if (!inserted) listEl.appendChild(placeholder);
+    };
+
+    const runAutoScroll = () => {
+      if (!dragging) return;
+      const vh = window.innerHeight;
+      const edge = 75;
+      let delta = 0;
+      if (lastClientY < edge) delta = -Math.ceil(((edge - lastClientY) / edge) * 14);
+      else if (lastClientY > vh - edge) delta = Math.ceil(((lastClientY - (vh - edge)) / edge) * 14);
+      if (delta !== 0) {
+        window.scrollBy(0, delta);
+        updatePlaceholderPosition(lastClientY);
+      }
+      autoScrollRaf = requestAnimationFrame(runAutoScroll);
+    };
+
+    const startDrag = (card, pt) => {
+      if (!activeTrip || !activeTrip.files || activeTrip.files.length < 2) return;
+      dragging = true;
+      fromIdx = parseInt(card.dataset.fileIdx, 10);
+      sourceCard = card;
+      const rect = card.getBoundingClientRect();
+      offsetY = pt.clientY - rect.top;
+      lastClientY = pt.clientY;
+
+      if (navigator.vibrate) {
+        try { navigator.vibrate(18); } catch (_) {}
+      }
+
+      placeholder = document.createElement("div");
+      placeholder.className = "drag-placeholder";
+      placeholder.style.height = `${rect.height}px`;
+      listEl.insertBefore(placeholder, card);
+
+      ghost = card.cloneNode(true);
+      ghost.className = "inv-item drag-ghost";
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.left = `${rect.left}px`;
+      ghost.style.top = `${rect.top}px`;
+      document.body.appendChild(ghost);
+
+      card.style.display = "none";
+      document.body.classList.add("is-reordering");
+      runAutoScroll();
+    };
+
+    const onStart = (e) => {
+      if (dragging) return;
+      if (e.type === "mousedown" && e.button !== 0) return;
+      const target = e.target;
+      if (!target || target.closest("input, select, button, option, textarea, a")) return;
+      const card = target.closest(".inv-item");
+      if (!card || !listEl.contains(card)) return;
+      const pt = getPoint(e);
+      startX = pt.clientX;
+      startY = pt.clientY;
+      const isHandle = Boolean(target.closest(".drag-handle"));
+      const delay = isHandle ? 80 : 260;
+      clearTimer();
+      timer = setTimeout(() => startDrag(card, pt), delay);
+    };
+
+    const onMove = (e) => {
+      const pt = getPoint(e);
+      if (!dragging) {
+        if (timer && (Math.abs(pt.clientX - startX) > 8 || Math.abs(pt.clientY - startY) > 8)) {
+          clearTimer();
+        }
+        return;
+      }
+      e.preventDefault();
+      lastClientY = pt.clientY;
+      if (ghost) ghost.style.top = `${pt.clientY - offsetY}px`;
+      updatePlaceholderPosition(pt.clientY);
+    };
+
+    const onEnd = async () => {
+      clearTimer();
+      if (!dragging) return;
+      dragging = false;
+      stopAutoScroll();
+      document.body.classList.remove("is-reordering");
+
+      // 计算 placeholder 在所有有效卡片中的新索引
+      let toIdx = 0;
+      for (const child of Array.from(listEl.children)) {
+        if (child === placeholder) break;
+        if (child.classList && child.classList.contains("inv-item") && child !== sourceCard) {
+          toIdx += 1;
+        }
+      }
+
+      if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+      if (placeholder && placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+      if (sourceCard) sourceCard.style.display = "";
+      ghost = null;
+      placeholder = null;
+      sourceCard = null;
+
+      if (activeTrip && activeTrip.files && fromIdx >= 0 && fromIdx !== toIdx) {
+        const [moved] = activeTrip.files.splice(fromIdx, 1);
+        activeTrip.files.splice(toIdx, 0, moved);
+        activeTrip.manual_order_locked = true;
+        invalidateMerged();
+        await persistState();
+        renderTrip();
+        toast(`已将「${moved.name.slice(0, 18)}」移动至第 ${toIdx + 1} 位`);
+      }
+      fromIdx = -1;
+    };
+
+    listEl.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onEnd);
+    window.addEventListener("touchcancel", onEnd);
+
+    listEl.addEventListener("mousedown", onStart);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onEnd);
   }
 
   function renderArchive() {
@@ -978,13 +1148,25 @@
         return;
       }
       const beforeCount = (activeTrip.files || []).length;
-      const entries = files.map((f) => {
+      const entries = [];
+      for (const f of files) {
         const bin = atob(f.base64);
-        const buf = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-        return {
-          name: f.name,
-          buffer: buf.buffer,
+        const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        let finalBuf = u8.buffer;
+        let finalName = f.name;
+        const kind = E.detectFileMagic(finalBuf);
+        if (kind === "jpg" || kind === "png") {
+          try {
+            finalBuf = await E.convertImageToPdfBuffer(finalBuf, kind);
+            finalName = `${finalName.replace(/\.[^.]+$/, "")}.pdf`;
+          } catch (_) {
+            continue;
+          }
+        }
+        entries.push({
+          name: finalName,
+          buffer: finalBuf,
           from_archive: f.from_archive || "",
           zip_inner_path: f.zip_inner_path || "",
           zip_entry_date: f.zip_entry_date || "",
@@ -992,8 +1174,8 @@
           subject: f.subject || "",
           mail_body: f.mail_body || "",
           mail_date: f.mail_date || "",
-        };
-      });
+        });
+      }
       const res = await addPdfBuffers(entries, "email");
       const newlyAdded = res ? res.added : (activeTrip.files || []).length - beforeCount;
       const newlyUpdated = res ? res.updated : 0;

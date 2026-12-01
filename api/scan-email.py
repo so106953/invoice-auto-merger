@@ -23,9 +23,10 @@ from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler
 
 INVOICE_KWS = [
-    "发票", "电子发票", "客票", "行程单", "水单", "账单", "收据", "报销",
-    "通行费", "etc", "高铁", "铁路", "12306", "滴滴", "高德", "打车", "出行",
-    "酒店", "住宿", "加油", "石化", "石油", "成品油", "票根", "人工收费", "txffp", "打包",
+    "发票", "电子发票", "票据", "客票", "行程单", "水单", "账单", "结账", "收据", "报销",
+    "通行费", "高速", "etc", "高铁", "铁路", "12306", "滴滴", "高德", "打车", "出行", "曹操", "享道", "首汽",
+    "酒店", "住宿", "全季", "华住", "亚朵", "携程", "美团", "飞猪", "同程",
+    "加油", "石化", "石油", "中石化", "中石油", "成品油", "票根", "人工收费", "txffp", "dzfp", "打包",
     "invoice", "receipt", "folio",
 ]
 
@@ -210,8 +211,11 @@ def extract_pdfs_from_zip_bytes(zip_bytes: bytes, archive_name: str, depth: int 
                         pass
                     continue
 
-                # 跳过明显非 PDF/ZIP 的图片或其他格式
-                if lower.endswith((".jpg", ".jpeg", ".png", ".gif", ".ofd", ".xlsx", ".xls", ".doc", ".docx")):
+                # 跳过明显非发票的办公文档或无关小图；若压缩包内含明确命名的发票/水单/行程单图片则保留
+                if lower.endswith((".gif", ".ofd", ".xlsx", ".xls", ".doc", ".docx")):
+                    continue
+                is_img_ext = lower.endswith((".jpg", ".jpeg", ".png"))
+                if is_img_ext and not any(k in lower for k in ("发票", "水单", "结账", "账单", "行程", "票据", "收据", "dzfp")):
                     continue
 
                 try:
@@ -222,9 +226,9 @@ def extract_pdfs_from_zip_bytes(zip_bytes: bytes, archive_name: str, depth: int 
                 magic = _detect_magic(data)
                 if magic == "zip" or lower.endswith(".zip"):
                     results.extend(extract_pdfs_from_zip_bytes(data, base, depth + 1, budget))
-                elif magic == "pdf":
+                elif magic == "pdf" or (is_img_ext and len(data) > 5000):
                     pdf_base = _safe_basename(base)
-                    if not pdf_base.lower().endswith(".pdf"):
+                    if magic == "pdf" and not pdf_base.lower().endswith(".pdf"):
                         pdf_base += ".pdf"
                     pending_pdfs.append(
                         {
@@ -344,7 +348,7 @@ class handler(BaseHTTPRequestHandler):
                             continue
                         fn = _safe_basename(_decode_hdr(raw_fn or "attachment"))
                         if only_kw:
-                            hay = f"{subject} {fn} {sender}".lower()
+                            hay = f"{subject} {fn} {sender} {mail_body[:400]}".lower()
                             if not any(k in hay for k in INVOICE_KWS):
                                 continue
                         payload = part.get_payload(decode=True)

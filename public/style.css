@@ -214,6 +214,57 @@ input:focus, select:focus {
   border-radius: 12px;
   padding: 11px;
   background: #fbfcfe;
+  -webkit-touch-callout: none;
+  user-select: none;
+  transition: box-shadow 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: #64748b;
+  background: #f1f5f9;
+  font-size: 13px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.drag-placeholder {
+  border: 2px dashed #3b82f6;
+  border-radius: 12px;
+  background: rgba(59, 130, 246, 0.08);
+  transition: height 0.12s ease;
+}
+
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9999;
+  pointer-events: none;
+  background: #ffffff;
+  border: 1.5px solid #3b82f6;
+  border-radius: 12px;
+  box-shadow: 0 16px 36px rgba(37, 99, 235, 0.24);
+  transform: scale(1.02);
+  opacity: 0.96;
+}
+
+body.is-reordering {
+  overflow: hidden;
+  touch-action: none;
 }
 
 .inv-row-top {
