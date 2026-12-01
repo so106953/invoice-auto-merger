@@ -403,6 +403,8 @@
       });
       card.querySelector(".date-edit").addEventListener("change", async (e) => {
         files[idx].invoice.date = e.target.value.trim();
+        files[idx].invoice.date_manual = true;
+        if (!activeTrip.manual_order_locked) activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
         invalidateMerged();
         await persistState();
         renderTrip();
@@ -628,9 +630,9 @@
 
     if (added > 0 || updated > 0) {
       invalidateMerged();
-      if (!activeTrip.manual_order_locked) {
-        activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
-      }
+      // 新导入/更新发票后始终按行踪轨迹重排，确保油票严格置底、其他按日期轨迹排列
+      activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+      activeTrip.manual_order_locked = false;
     }
     await persistState();
     renderTrip();
@@ -772,9 +774,8 @@
       if (!activeTrip || !activeTrip.files.length) return;
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const isHotelCat = f.invoice && (f.invoice.category === "hotel_folio" || f.invoice.category === "hotel_invoice");
-        const needHotelRecheck = isHotelCat && !f.invoice.category_manual;
-        if (!f.invoice || !f.invoice.date || f.invoice.category === "other" || needHotelRecheck) {
+        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null;
+        if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
@@ -782,21 +783,17 @@
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
               if (!f.invoice) f.invoice = fresh;
               else {
-                if (needHotelRecheck && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio")) {
-                  // 酒店发票/水单用新规则纠正类型与日期
+                if (!f.invoice.category_manual && fresh.category) {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
-                  if (fresh.date) f.invoice.date = fresh.date;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                  if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
+                    f.invoice.date = fresh.date;
+                  }
                 }
                 if (!f.invoice.date && fresh.date) f.invoice.date = fresh.date;
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
-                if (f.invoice.category === "other" && fresh.category !== "other") {
-                  f.invoice.category = fresh.category;
-                  f.invoice.category_label = fresh.category_label;
-                  f.invoice.category_icon = fresh.category_icon;
-                }
                 if (f.invoice.amount == null && fresh.amount != null) f.invoice.amount = fresh.amount;
               }
             } catch (_) {}
@@ -1111,46 +1108,47 @@
     renderTrip();
     renderArchive();
 
-    // 版本升级后自动修复已有行程中未识别日期/类型的发票
+    // 版本升级后自动修复已有行程中未识别/误分类的发票，并确保油票严格置底
     if (activeTrip && activeTrip.files && activeTrip.files.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const isHotelCat = f.invoice && (f.invoice.category === "hotel_folio" || f.invoice.category === "hotel_invoice");
-        const needHotelRecheck = isHotelCat && !f.invoice.category_manual;
-        if (!f.invoice || !f.invoice.date || f.invoice.category === "other" || needHotelRecheck) {
+        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null;
+        if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf);
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
-              if (!f.invoice) f.invoice = fresh;
+              if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
               else {
-                if (needHotelRecheck && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio")) {
-                  // 酒店发票/水单用新规则纠正类型与日期
+                if (!f.invoice.category_manual && fresh.category && fresh.category !== f.invoice.category) {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
-                  if (fresh.date) f.invoice.date = fresh.date;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                  if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
+                    f.invoice.date = fresh.date;
+                  }
+                  autoFixed += 1;
                 }
                 if (!f.invoice.date && fresh.date) { f.invoice.date = fresh.date; autoFixed += 1; }
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
-                if (f.invoice.category === "other" && fresh.category !== "other") {
-                  f.invoice.category = fresh.category;
-                  f.invoice.category_label = fresh.category_label;
-                  f.invoice.category_icon = fresh.category_icon;
-                  autoFixed += 1;
-                }
                 if (f.invoice.amount == null && fresh.amount != null) f.invoice.amount = fresh.amount;
               }
             } catch (_) {}
           }
         }
       }
-      if (autoFixed > 0) {
-        if (!activeTrip.manual_order_locked) {
-          activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
-        }
+      // 检查是否存在油票未置底（油票后面还有非油票）
+      let seenFuel = false;
+      let fuelMisplaced = false;
+      for (const f of activeTrip.files) {
+        if (f.invoice && f.invoice.category === "fuel") seenFuel = true;
+        else if (seenFuel) { fuelMisplaced = true; break; }
+      }
+      if (autoFixed > 0 || fuelMisplaced) {
+        activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+        activeTrip.manual_order_locked = false;
         await persistState();
         renderTrip();
       }

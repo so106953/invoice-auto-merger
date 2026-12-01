@@ -10,6 +10,7 @@
 (function (globalScope) {
   const CATEGORY_META = {
     toll: { label: "过路费", icon: "🛣️", order: 10 },
+    toll_itinerary: { label: "过路费行程单", icon: "🗺️", order: 15 },
     train: { label: "高铁/机票", icon: "🚄", order: 20 },
     taxi: { label: "打车发票", icon: "🚕", order: 30 },
     taxi_itinerary: { label: "打车行程单", icon: "🗺️", order: 35 },
@@ -295,7 +296,14 @@
     // 票根网通行费电子发票专属命名格式：如 G0002310010_831a838bddbc17cd10a22d09ce15d9dd.pdf
     // 或压缩包/文件名中带车牌号（如 苏EP9550_...）
     const plateRe = /[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}/;
-    if (tollKws.some((k) => fullLower.includes(k)) || /^g\d{8,14}_[0-9a-f]{16,}/i.test(fn) || plateRe.test(full)) return "toll";
+    if (tollKws.some((k) => fullLower.includes(k)) || /^g\d{8,14}_[0-9a-f]{16,}/i.test(fn) || plateRe.test(full)) {
+      // 区分过路费正式票据 vs 过路费行程单（如“江苏高速通行费电子票据行程单_20261201.pdf”）
+      const isTollItin =
+        /行程单|通行明细|通行记录|通行清单|收费明细/.test(fn) ||
+        /电子票据行程单|通行费.*行程单|通行行程单|高速.*行程单/.test(rawTextNoSpace) ||
+        (rawTextNoSpace.includes("行程单") && !/发票号码|发票代码/.test(rawTextNoSpace));
+      return isTollItin ? "toll_itinerary" : "toll";
+    }
 
     const trainKws = ["铁路电子客票", "铁路旅客", "电子客票", "高铁", "动车", "二等座", "一等座", "商务座", "硬卧", "软卧", "12306", "火车票", "中国铁路", "检票口", "航空运输电子客票", "机票", "航班号", "登机牌"];
     if (trainKws.some((k) => full.includes(k)) || /\b[GDCZTK]\d{1,4}\b/.test(text || "")) return "train";
@@ -425,7 +433,12 @@
       const invs = group.filter((x) => x.invoice.category === "hotel_invoice").sort(byTime);
       const looseFolios = group.filter((x) => x.invoice.category === "hotel_folio").sort(byTime);
 
-      transports.sort((a, b) => {
+      // 交通票据排序：正式票据在上，对应行程单（过路费行程单 / 打车行程单）紧跟其下
+      const isItinCat = (c) => c === "toll_itinerary" || c === "taxi_itinerary";
+      const primaryTrans = transports.filter((x) => !isItinCat(x.invoice.category));
+      const itins = transports.filter((x) => isItinCat(x.invoice.category)).sort(byTime);
+
+      primaryTrans.sort((a, b) => {
         const ta = a.invoice.time || "";
         const tb = b.invoice.time || "";
         if (ta && tb && ta !== tb) return ta.localeCompare(tb);
@@ -437,7 +450,28 @@
         return naturalCompare(a.name, b.name);
       });
 
-      sorted.push(...transports);
+      const itinAttach = new Map(primaryTrans.map((p) => [p, []]));
+      const looseItins = [];
+      for (const it of itins) {
+        const parentCat = it.invoice.category === "toll_itinerary" ? "toll" : "taxi";
+        const cands = primaryTrans.filter((p) => p.invoice.category === parentCat);
+        let best = null, bestScore = -1;
+        for (const p of cands) {
+          let score = 1;
+          if (p.from_archive && it.from_archive && p.from_archive === it.from_archive) score += 100;
+          if (p.invoice.amount != null && it.invoice.amount != null && Math.abs(p.invoice.amount - it.invoice.amount) < 0.05) score += 50;
+          if (itinAttach.get(p).length === 0) score += 5;
+          if (score > bestScore) { best = p; bestScore = score; }
+        }
+        if (best) itinAttach.get(best).push(it);
+        else looseItins.push(it);
+      }
+
+      for (const p of primaryTrans) {
+        sorted.push(p);
+        for (const it of itinAttach.get(p).sort(byTime)) sorted.push(it);
+      }
+      sorted.push(...looseItins);
       // 铁律：酒店发票在上，配对水单紧跟其下
       for (const inv of invs) {
         sorted.push(inv);
@@ -471,7 +505,7 @@
       const amt = f.invoice && f.invoice.amount;
       if (typeof amt === "number" && !Number.isNaN(amt)) {
         byCategory[cat].amount = Math.round((byCategory[cat].amount + amt) * 100) / 100;
-        if (cat !== "hotel_folio" && cat !== "taxi_itinerary") {
+        if (cat !== "hotel_folio" && cat !== "taxi_itinerary" && cat !== "toll_itinerary") {
           reimbursable = Math.round((reimbursable + amt) * 100) / 100;
         }
       }
@@ -486,7 +520,7 @@
       const inv = f.invoice || {};
       const meta = CATEGORY_META[inv.category] || CATEGORY_META.other;
       const note =
-        inv.category === "hotel_folio" || inv.category === "taxi_itinerary"
+        inv.category === "hotel_folio" || inv.category === "taxi_itinerary" || inv.category === "toll_itinerary"
           ? "辅助凭证(不重复计入总额)"
           : inv.category === "fuel"
           ? "油票置底"
