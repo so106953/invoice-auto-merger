@@ -176,8 +176,10 @@
     const travelPats = [
       /(?:乘车日期|发车日期|出行日期|通行日期|上车时间|交易日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
+    // 酒店：优先离店/结账日（与发票开票日一致，便于发票与水单同日配对），其次才是入住日
     const hotelPats = [
-      /(?:入住日期|离店日期|结账日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:离店日期|离店时间|结账日期|结账时间|退房日期|退房时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:入住日期|入住时间|到店日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
     const issuePats = [
       /开票日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
@@ -270,13 +272,24 @@
     const isFolio = folioKws.some((k) => fullLower.includes(k));
     const isHotel = hotelKws.some((k) => full.includes(k));
 
-    if (isFolio && (isHotel || full.includes("水单") || full.includes("房号") || full.includes("离店"))) {
-      if ((rawTextNoSpace.includes("电子发票") || rawTextNoSpace.includes("增值税")) && !fn.includes("水单") && !fn.includes("账单") && !rawTextNoSpace.includes("水单")) {
-        return "hotel_invoice";
-      }
-      return "hotel_folio";
+    // 正式发票强特征：dzfp_ 电子发票文件名、发票号码、价税合计、税额、销售方/购买方信息
+    const fnFolio = /水单|账单|结账|folio|明细/.test(fn);
+    const invoiceSignals = [
+      /^dzfp[_-]/i.test(fn),
+      /发票号码|发票代码/.test(rawTextNoSpace),
+      /价税合计/.test(rawTextNoSpace),
+      /电子发票|增值税|普通发票|专用发票/.test(rawTextNoSpace),
+      /购买方|销售方|购方|销方|纳税人识别号|统一社会信用代码/.test(rawTextNoSpace),
+      /税率|税额/.test(rawTextNoSpace),
+    ].filter(Boolean).length;
+    const isFormalInvoice = !fnFolio && (invoiceSignals >= 2 || /^dzfp[_-]/i.test(fn));
+
+    if (isFolio || isHotel) {
+      // 有正式发票特征 → 酒店住宿发票（即便正文里出现“住宿明细/房费明细”等字样）
+      if (isFormalInvoice) return "hotel_invoice";
+      if (isFolio && (isHotel || full.includes("水单") || full.includes("房号") || full.includes("离店"))) return "hotel_folio";
+      if (isHotel) return "hotel_invoice";
     }
-    if (isHotel) return "hotel_invoice";
 
     const tollKws = ["通行费", "车辆通行费", "收费公路", "高速公路", "高速费", "过路费", "路桥费", "路桥", "etc", "入口站", "出口站", "通行日期", "票根", "人工收费", "txffp", "车牌号", "收费站"];
     // 票根网通行费电子发票专属命名格式：如 G0002310010_831a838bddbc17cd10a22d09ce15d9dd.pdf
@@ -344,28 +357,73 @@
     return out;
   }
 
+  function dayDiff(a, b) {
+    if (!a || !b || a.startsWith("9999") || b.startsWith("9999")) return 99;
+    return Math.abs((new Date(a) - new Date(b)) / 86400000);
+  }
+
+  /**
+   * 全局配对：每张水单挂到最匹配的酒店发票下（可跨日：水单常按入住日、发票按开票/离店日）
+   * 匹配优先级：酒店名 > 金额 > 日期最近（≤3 天）
+   * 返回 Map<发票item, 水单item[]> 与未配对水单
+   */
+  function pairHotelFolios(invoices, folios) {
+    const attach = new Map(invoices.map((inv) => [inv, []]));
+    const unpaired = [];
+    for (const fol of folios) {
+      let best = null, bestScore = -1;
+      for (const inv of invoices) {
+        const hk1 = inv.invoice.hotel_key || "";
+        const hk2 = fol.invoice.hotel_key || "";
+        const nameMatch = hk1 && hk2 && (hk1.includes(hk2) || hk2.includes(hk1));
+        const amtMatch = inv.invoice.amount != null && fol.invoice.amount != null && Math.abs(inv.invoice.amount - fol.invoice.amount) < 0.05;
+        const dd = dayDiff(inv.invoice.date, fol.invoice.date);
+        let score = 0;
+        if (nameMatch) score += 100;
+        if (amtMatch) score += 50;
+        if (dd <= 3) score += 10 - dd * 2;
+        if (attach.get(inv).length === 0) score += 1; // 优先给还没有水单的发票
+        if ((nameMatch || amtMatch || dd <= 3) && score > bestScore) { best = inv; bestScore = score; }
+      }
+      if (best) attach.get(best).push(fol);
+      else unpaired.push(fol);
+    }
+    return { attach, unpaired };
+  }
+
   function sortInvoicesByItinerary(files) {
     const fuels = [];
     const byDay = new Map();
+    const hotelInvoices = [];
+    const hotelFolios = [];
 
     for (const item of files) {
       const cat = (item.invoice && item.invoice.category) || "other";
-      if (cat === "fuel") {
-        fuels.push(item);
-      } else {
-        const key = (item.invoice && item.invoice.date) || "9999-99-99";
-        if (!byDay.has(key)) byDay.set(key, []);
-        byDay.get(key).push(item);
-      }
+      if (cat === "fuel") { fuels.push(item); continue; }
+      if (cat === "hotel_invoice") hotelInvoices.push(item);
+      if (cat === "hotel_folio") { delete item.invoice.paired_date; hotelFolios.push(item); continue; }
+      const key = (item.invoice && item.invoice.date) || "9999-99-99";
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(item);
+    }
+
+    // 水单跟随发票：配对成功的水单不单独占位，紧跟在对应酒店发票之后
+    const { attach, unpaired } = pairHotelFolios(hotelInvoices, hotelFolios);
+    for (const fol of unpaired) {
+      const key = fol.invoice.date || "9999-99-99";
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(fol);
     }
 
     const sorted = [];
     const days = [...byDay.keys()].sort();
+    const byTime = (a, b) => (a.invoice.time || "99:99").localeCompare(b.invoice.time || "99:99") || naturalCompare(a.name, b.name);
 
     for (const day of days) {
       const group = byDay.get(day);
       const transports = group.filter((x) => x.invoice.category !== "hotel_invoice" && x.invoice.category !== "hotel_folio");
-      const hotels = group.filter((x) => x.invoice.category === "hotel_invoice" || x.invoice.category === "hotel_folio");
+      const invs = group.filter((x) => x.invoice.category === "hotel_invoice").sort(byTime);
+      const looseFolios = group.filter((x) => x.invoice.category === "hotel_folio").sort(byTime);
 
       transports.sort((a, b) => {
         const ta = a.invoice.time || "";
@@ -379,7 +437,17 @@
         return naturalCompare(a.name, b.name);
       });
 
-      sorted.push(...transports, ...pairDayHotels(hotels));
+      sorted.push(...transports);
+      // 铁律：酒店发票在上，配对水单紧跟其下
+      for (const inv of invs) {
+        sorted.push(inv);
+        // 水单与发票同日显示，避免被分到不同日期分组
+        for (const fol of attach.get(inv).sort(byTime)) {
+          fol.invoice.paired_date = inv.invoice.date;
+          sorted.push(fol);
+        }
+      }
+      sorted.push(...looseFolios);
     }
 
     fuels.sort((a, b) => {

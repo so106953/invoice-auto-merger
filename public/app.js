@@ -344,7 +344,7 @@
 
     files.forEach((f, idx) => {
       const inv = f.invoice || { category: "other", date: "", time: "", amount: null };
-      const gKey = inv.category === "fuel" ? "__FUEL__" : inv.date || "__NODATE__";
+      const gKey = inv.category === "fuel" ? "__FUEL__" : (inv.category === "hotel_folio" && inv.paired_date) || inv.date || "__NODATE__";
       if (gKey !== lastGroup) {
         lastGroup = gKey;
         const d = document.createElement("div");
@@ -391,7 +391,12 @@
       `;
 
       card.querySelector(".cat-select").addEventListener("change", async (e) => {
+        const meta = CAT_OPTS.find((o) => o.value === e.target.value);
         files[idx].invoice.category = e.target.value;
+        files[idx].invoice.category_manual = true; // 用户手动指定，重新识别时不覆盖
+        if (meta) files[idx].invoice.category_label = meta.label;
+        // 改类型后自动按轨迹重排（发票在上、水单紧跟），除非用户已手动锁定顺序
+        if (!activeTrip.manual_order_locked) activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
         invalidateMerged();
         await persistState();
         renderTrip();
@@ -767,7 +772,9 @@
       if (!activeTrip || !activeTrip.files.length) return;
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        if (!f.invoice || !f.invoice.date || f.invoice.category === "other") {
+        const isHotelCat = f.invoice && (f.invoice.category === "hotel_folio" || f.invoice.category === "hotel_invoice");
+        const needHotelRecheck = isHotelCat && !f.invoice.category_manual;
+        if (!f.invoice || !f.invoice.date || f.invoice.category === "other" || needHotelRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
@@ -775,6 +782,14 @@
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
               if (!f.invoice) f.invoice = fresh;
               else {
+                if (needHotelRecheck && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio")) {
+                  // 酒店发票/水单用新规则纠正类型与日期
+                  f.invoice.category = fresh.category;
+                  f.invoice.category_label = fresh.category_label;
+                  f.invoice.category_icon = fresh.category_icon;
+                  if (fresh.date) f.invoice.date = fresh.date;
+                  if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                }
                 if (!f.invoice.date && fresh.date) f.invoice.date = fresh.date;
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
                 if (f.invoice.category === "other" && fresh.category !== "other") {
@@ -1100,7 +1115,9 @@
     if (activeTrip && activeTrip.files && activeTrip.files.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        if (!f.invoice || !f.invoice.date || f.invoice.category === "other") {
+        const isHotelCat = f.invoice && (f.invoice.category === "hotel_folio" || f.invoice.category === "hotel_invoice");
+        const needHotelRecheck = isHotelCat && !f.invoice.category_manual;
+        if (!f.invoice || !f.invoice.date || f.invoice.category === "other" || needHotelRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
@@ -1108,6 +1125,14 @@
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
               if (!f.invoice) f.invoice = fresh;
               else {
+                if (needHotelRecheck && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio")) {
+                  // 酒店发票/水单用新规则纠正类型与日期
+                  f.invoice.category = fresh.category;
+                  f.invoice.category_label = fresh.category_label;
+                  f.invoice.category_icon = fresh.category_icon;
+                  if (fresh.date) f.invoice.date = fresh.date;
+                  if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                }
                 if (!f.invoice.date && fresh.date) { f.invoice.date = fresh.date; autoFixed += 1; }
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
                 if (f.invoice.category === "other" && fresh.category !== "other") {
