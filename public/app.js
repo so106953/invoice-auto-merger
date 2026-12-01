@@ -606,7 +606,7 @@
 
       let extracted = { text: "", pageCount: 1 };
       try {
-        extracted = await E.extractPdfTextInBrowser(item.buffer);
+        extracted = await E.extractPdfTextInBrowser(item.buffer, { onStatus: (msg) => toast(msg) });
       } catch (_) {}
 
       await saveBlobData(blobKey, item.buffer);
@@ -779,7 +779,7 @@
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
-              const extracted = await E.extractPdfTextInBrowser(buf);
+              const extracted = await E.extractPdfTextInBrowser(buf, { onStatus: (msg) => toast(msg) });
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
               if (!f.invoice) f.invoice = fresh;
               else {
@@ -1117,7 +1117,7 @@
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
-              const extracted = await E.extractPdfTextInBrowser(buf);
+              const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false });
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
               if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
               else {

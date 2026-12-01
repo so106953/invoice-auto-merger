@@ -238,7 +238,7 @@
   function extractAmount(text, extraContext) {
     const nospace = `${text || ""}\n${extraContext || ""}`.replace(/[\s\u00A0\u3000]+/g, "");
     const pats = [
-      /(?:价税合计|小写|合计金额|实付金额|总金额|发票金额|共计|票价|应付金额)[^\d￥¥]{0,16}[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
+      /(?:价税合计|小写|消费合计|付款合计|合计金额|实付金额|总金额|发票金额|结账金额|房费合计|共计|票价|应付金额)[^\d￥¥]{0,16}[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
       /[￥¥](\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
       /(\d{1,6}\.\d{1,2})元/g,
     ];
@@ -253,7 +253,8 @@
   }
 
   function extractHotelKey(text, filename) {
-    const combined = `${filename || ""}\n${text || ""}`.replace(/[\s\u00A0\u3000]+/g, "");
+    const cleanFn = String(filename || "").replace(/\.(pdf|jpg|jpeg|png)$/i, "");
+    const combined = `${cleanFn}|${String(text || "").replace(/[\s\u00A0\u3000]+/g, "")}`;
     const m = combined.match(/([\u4e00-\u9fa5A-Za-z0-9]{2,16}(?:酒店|宾馆|旅馆|客栈|民宿|饭店|公寓|假日|全季|亚朵|汉庭|如家|维也纳|桔子|希尔顿|万豪|洲际))/);
     if (!m) return "";
     return m[1].replace(/^(?:名称|销方名称|销售方|发票|水单|账单|明细|酒店|住宿)[:：\s_-]*/, "").slice(0, 12);
@@ -575,7 +576,65 @@
     }
   }
 
-  async function extractPdfTextInBrowser(arrayBuffer) {
+  let _ocrWorkerPromise = null;
+  function loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+      if (globalScope.Tesseract) return resolve();
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("OCR 引擎加载失败"));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function getOcrWorker() {
+    if (_ocrWorkerPromise) return _ocrWorkerPromise;
+    _ocrWorkerPromise = (async () => {
+      await loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
+      return await globalScope.Tesseract.createWorker("chi_sim+eng");
+    })().catch((err) => {
+      _ocrWorkerPromise = null;
+      throw err;
+    });
+    return _ocrWorkerPromise;
+  }
+
+  async function ocrPdfFirstPage(pdf, onStatus) {
+    if (typeof document === "undefined") return "";
+    try {
+      if (onStatus) onStatus("检测到扫描件/图片水单，正在 OCR 识别酒店名、日期与金额...");
+      const page = await pdf.getPage(1);
+      const baseVp = page.getViewport({ scale: 1 });
+      const targetW = 1100;
+      const scale = Math.min(2.2, Math.max(0.8, targetW / Math.max(1, baseVp.width)));
+      const vp = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(vp.width);
+      // 竖长结账单只截取上半部分（含酒店名、入住/离店日期、消费/付款合计），避开底部红章干扰且提速
+      const cropH = vp.height > vp.width * 1.45 ? Math.round(vp.height * 0.65) : Math.round(vp.height);
+      canvas.height = cropH;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      const worker = await Promise.race([
+        getOcrWorker(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("OCR 初始化超时")), 25000)),
+      ]);
+      const res = await Promise.race([
+        worker.recognize(canvas),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("OCR 识别超时")), 25000)),
+      ]);
+      return (res && res.data && res.data.text) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function extractPdfTextInBrowser(arrayBuffer, opts = {}) {
     const rawDateHint = extractPdfRawCreationHint(arrayBuffer);
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -597,6 +656,16 @@
       const content = await page.getTextContent();
       parts.push(content.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join(""));
     }
+    // 无文字层的扫描件 / 照片转 PDF（如手机扫描的酒店结账单）自动触发浏览器端 OCR
+    const extractedLen = parts.join("").replace(/[\s\u00A0\u3000]+/g, "").length;
+    let ocrUsed = false;
+    if (extractedLen < 12 && opts.allowOcr !== false) {
+      const ocrText = await ocrPdfFirstPage(pdf, opts.onStatus);
+      if (ocrText && ocrText.trim()) {
+        parts.unshift(ocrText);
+        ocrUsed = true;
+      }
+    }
     // 补充 PDF Info 元数据（CreationDate/ModDate/Title/Subject），对无文字层/轮廓字体发票极其有效
     try {
       const meta = await pdf.getMetadata();
@@ -608,7 +677,7 @@
     } catch (_) {
       if (rawDateHint) parts.push(rawDateHint);
     }
-    return { text: parts.join("\n"), pageCount: pdf.numPages };
+    return { text: parts.join("\n"), pageCount: pdf.numPages, ocrUsed };
   }
 
   async function mergeInvoicesLossless(fileRecords) {
@@ -617,16 +686,29 @@
     const mergedPdf = await PDFDocument.create();
     let totalPages = 0;
     const skipped = [];
+    const A4_WIDTH = 595.28;
 
     for (const rec of fileRecords) {
       try {
         const srcDoc = await PDFDocument.load(rec.buffer, { ignoreEncryption: false });
         const pageIndices = srcDoc.getPageIndices();
-        const copiedPages = await mergedPdf.copyPages(srcDoc, pageIndices);
-        copiedPages.forEach((p) => {
-          mergedPdf.addPage(p);
+        for (const idx of pageIndices) {
+          const srcPage = srcDoc.getPage(idx);
+          const { width, height } = srcPage.getSize();
+          if (width > 650) {
+            // 手机扫描生成的超大页面（如 1053×2628pt 结账单）：无损嵌入并等比缩放到标准 A4 宽度，保证合集排版统一
+            const scale = A4_WIDTH / width;
+            const targetW = A4_WIDTH;
+            const targetH = Math.max(100, height * scale);
+            const embedded = await mergedPdf.embedPage(srcPage);
+            const newPage = mergedPdf.addPage([targetW, targetH]);
+            newPage.drawPage(embedded, { x: 0, y: 0, width: targetW, height: targetH });
+          } else {
+            const [copied] = await mergedPdf.copyPages(srcDoc, [idx]);
+            mergedPdf.addPage(copied);
+          }
           totalPages += 1;
-        });
+        }
       } catch (err) {
         skipped.push({ name: rec.name, reason: err.message || "加密或损坏" });
       }
