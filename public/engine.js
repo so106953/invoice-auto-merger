@@ -779,7 +779,9 @@
     const mergedPdf = await PDFDocument.create();
     let totalPages = 0;
     const skipped = [];
-    const A4_WIDTH = 595.28;
+    const A4_W = 595.28;
+    const A4_H = 841.89;
+    const MARGIN = 24;
 
     for (const rec of fileRecords) {
       try {
@@ -788,15 +790,21 @@
         for (const idx of pageIndices) {
           const srcPage = srcDoc.getPage(idx);
           const { width, height } = srcPage.getSize();
-          if (width > 650) {
-            // 手机扫描生成的超大页面（如 1053×2628pt 结账单）：无损嵌入并等比缩放到标准 A4 宽度，保证合集排版统一
-            const scale = A4_WIDTH / width;
-            const targetW = A4_WIDTH;
-            const targetH = Math.max(100, height * scale);
+          if (width > 650 || height > 900) {
+            // 手机扫描生成的超大页面（如 1053×2628pt 结账单）：无损嵌入并居中排版到标准 A4 纸张（595.28×841.89pt），不压缩不裁切，直接适合 A4 打印
+            const scale = Math.min((A4_W - MARGIN * 2) / width, (A4_H - MARGIN * 2) / height);
+            const drawW = width * scale;
+            const drawH = height * scale;
             const embedded = await mergedPdf.embedPage(srcPage);
-            const newPage = mergedPdf.addPage([targetW, targetH]);
-            newPage.drawPage(embedded, { x: 0, y: 0, width: targetW, height: targetH });
+            const newPage = mergedPdf.addPage([A4_W, A4_H]);
+            newPage.drawPage(embedded, {
+              x: (A4_W - drawW) / 2,
+              y: (A4_H - drawH) / 2,
+              width: drawW,
+              height: drawH,
+            });
           } else {
+            // 电子发票、高铁票、过路费、行程单等标准尺寸 PDF：100% 原版原尺寸无损复制（不放大、不缩小、不压缩）
             const [copied] = await mergedPdf.copyPages(srcDoc, [idx]);
             mergedPdf.addPage(copied);
           }
@@ -937,13 +945,20 @@
     const { PDFDocument } = globalScope.PDFLib;
     const pdfDoc = await PDFDocument.create();
     const img = kind === "png" ? await pdfDoc.embedPng(arrayBuffer) : await pdfDoc.embedJpg(arrayBuffer);
-    // 保持原图宽高比，按 A4 宽度（595pt）等比缩放页面尺寸，零重绘压缩
-    const maxW = 595.28;
-    const scale = img.width > maxW ? maxW / img.width : 1;
-    const pageW = Math.max(100, img.width * scale);
-    const pageH = Math.max(100, img.height * scale);
-    const page = pdfDoc.addPage([pageW, pageH]);
-    page.drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
+    // 无损居中排版到标准 A4 纸张（595.28×841.89pt），小图不放大、大图按比例适应 A4 且零重绘压缩
+    const A4_W = 595.28;
+    const A4_H = 841.89;
+    const MARGIN = 24;
+    const scale = Math.min(1, (A4_W - MARGIN * 2) / img.width, (A4_H - MARGIN * 2) / img.height);
+    const drawW = Math.max(40, img.width * scale);
+    const drawH = Math.max(40, img.height * scale);
+    const page = pdfDoc.addPage([A4_W, A4_H]);
+    page.drawImage(img, {
+      x: (A4_W - drawW) / 2,
+      y: (A4_H - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
     const bytes = await pdfDoc.save({ useObjectStreams: false });
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
