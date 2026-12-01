@@ -533,6 +533,9 @@
       if (navigator.vibrate) {
         try { navigator.vibrate(18); } catch (_) {}
       }
+      if (window.getSelection) {
+        try { window.getSelection().removeAllRanges(); } catch (_) {}
+      }
 
       placeholder = document.createElement("div");
       placeholder.className = "drag-placeholder";
@@ -562,7 +565,14 @@
       startX = pt.clientX;
       startY = pt.clientY;
       const isHandle = Boolean(target.closest(".drag-handle"));
-      const delay = isHandle ? 80 : 260;
+      if (isHandle && e.type === "touchstart") {
+        // 按住 ⋮⋮ 手柄时立即阻止 iOS 默认滚动/选字，直接进入丝滑拖动
+        e.preventDefault();
+        clearTimer();
+        startDrag(card, pt);
+        return;
+      }
+      const delay = 220;
       clearTimer();
       timer = setTimeout(() => startDrag(card, pt), delay);
     };
@@ -616,7 +626,10 @@
       fromIdx = -1;
     };
 
-    listEl.addEventListener("touchstart", onStart, { passive: true });
+    listEl.addEventListener("touchstart", onStart, { passive: false });
+    listEl.addEventListener("contextmenu", (e) => {
+      if (e.target && !e.target.closest("input, textarea")) e.preventDefault();
+    });
     window.addEventListener("touchmove", onMove, { passive: false });
     window.addEventListener("touchend", onEnd);
     window.addEventListener("touchcancel", onEnd);
