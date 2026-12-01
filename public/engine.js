@@ -177,7 +177,21 @@
     const travelPats = [
       /(?:乘车日期|发车日期|出行日期|通行日期|上车时间|交易日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
-    // 酒店：优先离店/结账日（与发票开票日一致，便于发票与水单同日配对），其次才是入住日
+    // 酒店入住/离店日期单独提取（用于还原“当天交通 → 当晚入住酒店+水单 → 次日返程交通”的真实行动轨迹）
+    let checkinDate = "";
+    let checkoutDate = "";
+    const ciM = nospace.match(/(?:入住日期|入住时间|到店日期|入店日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+    if (ciM) checkinDate = normalizeDateStr(ciM[1], ciM[2], ciM[3]);
+    const coM = nospace.match(/(?:离店日期|离店时间|结账日期|结账时间|退房日期|退房时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+    if (coM) checkoutDate = normalizeDateStr(coM[1], coM[2], coM[3]);
+    if (!checkinDate && (category === "hotel_invoice" || category === "hotel_folio")) {
+      const rangeM = nospace.match(/(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?(?:至|~|到|-)(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+      if (rangeM) {
+        checkinDate = normalizeDateStr(rangeM[1], rangeM[2], rangeM[3]);
+        if (!checkoutDate) checkoutDate = normalizeDateStr(rangeM[4], rangeM[5], rangeM[6]);
+      }
+    }
+
     const hotelPats = [
       /(?:离店日期|离店时间|结账日期|结账时间|退房日期|退房时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
       /(?:入住日期|入住时间|到店日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
@@ -186,42 +200,53 @@
       /开票日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
       /填开日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
       /制单日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /打印日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
       /申请(?:开票)?(?:日期|时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
 
-    // 按发票类型决定日期提取优先级：交通优先出行/通行日，酒店优先入住/离店日，避免补开发票打乱真实行踪轨迹
+    // 精准识别开票/出行日期：酒店发票优先开票日期、酒店水单优先离店日期、交通优先出行/通行日、油票优先开票日
     let orderedPats;
-    if (category === "hotel_invoice" || category === "hotel_folio") {
+    if (category === "hotel_invoice") {
+      orderedPats = [...issuePats, ...hotelPats, ...travelPats];
+    } else if (category === "hotel_folio") {
       orderedPats = [...hotelPats, ...issuePats, ...travelPats];
     } else if (category === "fuel") {
       orderedPats = [...issuePats, ...travelPats, ...hotelPats];
     } else {
-      orderedPats = [...travelPats, ...hotelPats, ...issuePats];
+      orderedPats = [...travelPats, ...issuePats, ...hotelPats];
     }
+
+    const ret = (date, time, date_source) => ({
+      date,
+      time,
+      date_source,
+      checkin_date: checkinDate,
+      checkout_date: checkoutDate,
+    });
 
     for (const pat of orderedPats) {
       const m = nospace.match(pat);
       if (m) {
         const dt = normalizeDateStr(m[1], m[2], m[3]);
-        if (dt) return { date: dt, time: eventTime, date_source: "出行/开票日期" };
+        if (dt) return ret(dt, eventTime, "出行/开票日期");
       }
     }
     const anyDate = nospace.match(/(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
     if (anyDate) {
       const dt = normalizeDateStr(anyDate[1], anyDate[2], anyDate[3]);
-      if (dt) return { date: dt, time: eventTime, date_source: "正文日期" };
+      if (dt) return ret(dt, eventTime, "正文日期");
     }
     const fnDate = `${filename || ""} ${extraContext || ""}`.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/);
     if (fnDate) {
       const dt = normalizeDateStr(fnDate[1], fnDate[2], fnDate[3]);
-      if (dt) return { date: dt, time: eventTime, date_source: "文件名/上下文日期" };
+      if (dt) return ret(dt, eventTime, "文件名/上下文日期");
     }
     // 兜底：解析 PDF Metadata 的 D:YYYYMMDDHHMMSS
     const pdfMetaDate = rawAll.match(/D:(20\d{2})(\d{2})(\d{2})(?:(\d{2})(\d{2}))?/);
     if (pdfMetaDate) {
       const dt = normalizeDateStr(pdfMetaDate[1], pdfMetaDate[2], pdfMetaDate[3]);
       const tm = pdfMetaDate[4] && pdfMetaDate[5] ? `${pdfMetaDate[4]}:${pdfMetaDate[5]}` : eventTime;
-      if (dt) return { date: dt, time: tm, date_source: "PDF元数据日期" };
+      if (dt) return ret(dt, tm, "PDF元数据日期");
     }
     // 兜底：解析邮件 RFC2822 英文日期（如 "30 Nov 2026 12:05:06"）
     const enMonths = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -230,9 +255,9 @@
       const mo = enMonths[rfcDate[2].toLowerCase()];
       const dt = normalizeDateStr(rfcDate[3], mo, rfcDate[1]);
       const tm = rfcDate[4] && rfcDate[5] ? `${pad2(parseInt(rfcDate[4], 10))}:${rfcDate[5]}` : eventTime;
-      if (dt) return { date: dt, time: tm, date_source: "邮件/压缩包时间" };
+      if (dt) return ret(dt, tm, "邮件/压缩包时间");
     }
-    return { date: "", time: eventTime, date_source: "未识别日期" };
+    return ret("", eventTime, "未识别日期");
   }
 
   function extractAmount(text, extraContext) {
@@ -330,6 +355,8 @@
       date: dt.date,
       time: dt.time,
       date_source: dt.date_source,
+      checkin_date: dt.checkin_date || "",
+      checkout_date: dt.checkout_date || "",
       amount,
       hotel_key: hotelKey,
     };
@@ -402,97 +429,163 @@
 
   function sortInvoicesByItinerary(files) {
     const fuels = [];
-    const byDay = new Map();
     const hotelInvoices = [];
     const hotelFolios = [];
+    const tolls = [];
+    const tollItins = [];
+    const taxis = [];
+    const taxiItins = [];
+    const others = [];
 
     for (const item of files) {
-      const cat = (item.invoice && item.invoice.category) || "other";
-      if (cat === "fuel") { fuels.push(item); continue; }
-      if (cat === "hotel_invoice") hotelInvoices.push(item);
-      if (cat === "hotel_folio") { delete item.invoice.paired_date; hotelFolios.push(item); continue; }
-      const key = (item.invoice && item.invoice.date) || "9999-99-99";
-      if (!byDay.has(key)) byDay.set(key, []);
-      byDay.get(key).push(item);
+      const inv = item.invoice || (item.invoice = { category: "other", date: "", time: "", amount: null });
+      delete inv.paired_date;
+      delete inv.traj_date;
+      const cat = inv.category || "other";
+      if (cat === "fuel") fuels.push(item);
+      else if (cat === "hotel_invoice") hotelInvoices.push(item);
+      else if (cat === "hotel_folio") hotelFolios.push(item);
+      else if (cat === "toll") tolls.push(item);
+      else if (cat === "toll_itinerary") tollItins.push(item);
+      else if (cat === "taxi") taxis.push(item);
+      else if (cat === "taxi_itinerary") taxiItins.push(item);
+      else others.push(item);
     }
 
-    // 水单跟随发票：配对成功的水单不单独占位，紧跟在对应酒店发票之后
-    const { attach, unpaired } = pairHotelFolios(hotelInvoices, hotelFolios);
-    for (const fol of unpaired) {
-      const key = fol.invoice.date || "9999-99-99";
-      if (!byDay.has(key)) byDay.set(key, []);
-      byDay.get(key).push(fol);
-    }
-
-    const sorted = [];
-    const days = [...byDay.keys()].sort();
     const byTime = (a, b) => (a.invoice.time || "99:99").localeCompare(b.invoice.time || "99:99") || naturalCompare(a.name, b.name);
 
-    for (const day of days) {
-      const group = byDay.get(day);
-      const transports = group.filter((x) => x.invoice.category !== "hotel_invoice" && x.invoice.category !== "hotel_folio");
-      const invs = group.filter((x) => x.invoice.category === "hotel_invoice").sort(byTime);
-      const looseFolios = group.filter((x) => x.invoice.category === "hotel_folio").sort(byTime);
+    // 1. 配对酒店发票 + 酒店水单（正式发票在上，水单紧跟其下）
+    const { attach: hotelAttach, unpaired: looseFolios } = pairHotelFolios(hotelInvoices, hotelFolios);
 
-      // 交通票据排序：正式票据在上，对应行程单（过路费行程单 / 打车行程单）紧跟其下
-      const isItinCat = (c) => c === "toll_itinerary" || c === "taxi_itinerary";
-      const primaryTrans = transports.filter((x) => !isItinCat(x.invoice.category));
-      const itins = transports.filter((x) => isItinCat(x.invoice.category)).sort(byTime);
-
-      primaryTrans.sort((a, b) => {
-        const ta = a.invoice.time || "";
-        const tb = b.invoice.time || "";
-        if (ta && tb && ta !== tb) return ta.localeCompare(tb);
-        if (ta && !tb) return -1;
-        if (!ta && tb) return 1;
-        const oa = (CATEGORY_META[a.invoice.category] || CATEGORY_META.other).order;
-        const ob = (CATEGORY_META[b.invoice.category] || CATEGORY_META.other).order;
-        if (oa !== ob) return oa - ob;
-        return naturalCompare(a.name, b.name);
-      });
-
-      const itinAttach = new Map(primaryTrans.map((p) => [p, []]));
-      const looseItins = [];
+    // 2. 配对过路费/打车正式发票 + 对应行程单（正式发票在上，行程单紧跟其下）
+    function pairTransportItins(primaries, itins) {
+      const map = new Map(primaries.map((p) => [p, []]));
+      const loose = [];
       for (const it of itins) {
-        const parentCat = it.invoice.category === "toll_itinerary" ? "toll" : "taxi";
-        const cands = primaryTrans.filter((p) => p.invoice.category === parentCat);
         let best = null, bestScore = -1;
-        for (const p of cands) {
-          let score = 1;
-          if (p.from_archive && it.from_archive && p.from_archive === it.from_archive) score += 100;
-          if (p.invoice.amount != null && it.invoice.amount != null && Math.abs(p.invoice.amount - it.invoice.amount) < 0.05) score += 50;
-          if (itinAttach.get(p).length === 0) score += 5;
+        for (const p of primaries) {
+          const sameArch = p.from_archive && it.from_archive && p.from_archive === it.from_archive;
+          const amtMatch = p.invoice.amount != null && it.invoice.amount != null && Math.abs(p.invoice.amount - it.invoice.amount) < 0.05;
+          const dd = dayDiff(p.invoice.date, it.invoice.date);
+          if (!sameArch && !amtMatch && dd > 1) continue;
+          let score = 0;
+          if (sameArch) score += 100;
+          if (amtMatch) score += 50;
+          if (dd === 0) score += 20;
+          else if (dd <= 1) score += 8;
+          if (map.get(p).length === 0) score += 2;
           if (score > bestScore) { best = p; bestScore = score; }
         }
-        if (best) itinAttach.get(best).push(it);
-        else looseItins.push(it);
+        if (best) map.get(best).push(it);
+        else loose.push(it);
       }
-
-      for (const p of primaryTrans) {
-        sorted.push(p);
-        for (const it of itinAttach.get(p).sort(byTime)) sorted.push(it);
-      }
-      sorted.push(...looseItins);
-      // 铁律：酒店发票在上，配对水单紧跟其下
-      for (const inv of invs) {
-        sorted.push(inv);
-        // 水单与发票同日显示，避免被分到不同日期分组
-        for (const fol of attach.get(inv).sort(byTime)) {
-          fol.invoice.paired_date = inv.invoice.date;
-          sorted.push(fol);
-        }
-      }
-      sorted.push(...looseFolios);
+      return { map, loose };
     }
 
+    const { map: tollAttach, loose: looseTollItins } = pairTransportItins(tolls, tollItins);
+    const { map: taxiAttach, loose: looseTaxiItins } = pairTransportItins(taxis, taxiItins);
+
+    // 3. 将每个“主票据+配对辅助凭证”封装为行动轨迹单元，按真实行动时间轴排列：
+    //    当天交通（高铁/打车+行程单/过路费+行程单）→ 当晚酒店（入住日末尾，或次日退房早上）→ 次日打车+行程单 → 返程高铁/过路费+行程单
+    const units = [];
+
+    for (const inv of hotelInvoices) {
+      const fols = (hotelAttach.get(inv) || []).sort(byTime);
+      const checkin = inv.invoice.checkin_date || (fols.find((f) => f.invoice.checkin_date) || {}).invoice?.checkin_date || "";
+      let trajDate = inv.invoice.date || "9999-99-99";
+      let trajTime = "23:50";
+      if (checkin) {
+        // 有明确入住日：归属入住日末尾（紧跟入住当天交通之后，位于次日退房后交通/返程之前）
+        trajDate = checkin;
+        trajTime = "23:50";
+      } else if (inv.invoice.time && inv.invoice.time < "12:00") {
+        // 无入住日但次日早上退房开票（如 08:24）：按真实开票时间排在当天下午返程交通之前
+        trajTime = inv.invoice.time;
+      }
+      units.push({
+        trajDate,
+        trajTime,
+        order: CATEGORY_META.hotel_invoice.order,
+        name: inv.name,
+        items: [inv, ...fols],
+      });
+    }
+
+    for (const fol of looseFolios) {
+      const trajDate = fol.invoice.checkin_date || fol.invoice.date || "9999-99-99";
+      units.push({
+        trajDate,
+        trajTime: "23:55",
+        order: CATEGORY_META.hotel_folio.order,
+        name: fol.name,
+        items: [fol],
+      });
+    }
+
+    const pushTransportUnit = (primary, children) => {
+      const cat = primary.invoice.category || "other";
+      const meta = CATEGORY_META[cat] || CATEGORY_META.other;
+      units.push({
+        trajDate: primary.invoice.date || "9999-99-99",
+        trajTime: primary.invoice.time || "12:00",
+        hasTime: Boolean(primary.invoice.time),
+        order: meta.order,
+        name: primary.name,
+        items: [primary, ...children.sort(byTime)],
+      });
+    };
+
+    for (const p of tolls) pushTransportUnit(p, tollAttach.get(p) || []);
+    for (const p of taxis) pushTransportUnit(p, taxiAttach.get(p) || []);
+    for (const p of others) pushTransportUnit(p, []);
+    for (const p of looseTollItins) pushTransportUnit(p, []);
+    for (const p of looseTaxiItins) pushTransportUnit(p, []);
+
+    units.sort((a, b) => {
+      if (a.trajDate !== b.trajDate) return a.trajDate.localeCompare(b.trajDate);
+      if (a.trajTime !== b.trajTime) return a.trajTime.localeCompare(b.trajTime);
+      if (a.order !== b.order) return a.order - b.order;
+      return naturalCompare(a.name, b.name);
+    });
+
+    const sorted = [];
+    for (const u of units) {
+      for (const it of u.items) {
+        it.invoice.traj_date = u.trajDate === "9999-99-99" ? "" : u.trajDate;
+        sorted.push(it);
+      }
+    }
+
+    // 4. 油票铁律：始终统一置底，按开票日期升序排列
     fuels.sort((a, b) => {
       const da = a.invoice.date || "9999-99-99";
       const db = b.invoice.date || "9999-99-99";
       if (da !== db) return da.localeCompare(db);
+      const ta = a.invoice.time || "99:99";
+      const tb = b.invoice.time || "99:99";
+      if (ta !== tb) return ta.localeCompare(tb);
       return naturalCompare(a.name, b.name);
     });
     sorted.push(...fuels);
     return sorted;
+  }
+
+  function validateInvoicesBeforeMerge(files) {
+    const issues = [];
+    const auxCats = new Set(["hotel_folio", "toll_itinerary", "taxi_itinerary"]);
+    let auxCount = 0;
+    files.forEach((f, i) => {
+      const inv = f.invoice || {};
+      const cat = inv.category || "other";
+      const isAux = auxCats.has(cat);
+      if (isAux) auxCount += 1;
+      if (!inv.date) issues.push(`第 ${i + 1} 张「${f.name}」缺少开票/出行日期`);
+      if (cat === "other") issues.push(`第 ${i + 1} 张「${f.name}」用途未识别（当前为其他发票）`);
+      if (!isAux && (inv.amount == null || Number.isNaN(inv.amount))) {
+        issues.push(`第 ${i + 1} 张「${f.name}」未识别出报销金额`);
+      }
+    });
+    return { ok: issues.length === 0, issues, total: files.length, auxCount };
   }
 
   function computeSummary(files) {
@@ -960,6 +1053,7 @@
     parseTripCommand,
     analyzeInvoiceMeta,
     sortInvoicesByItinerary,
+    validateInvoicesBeforeMerge,
     computeSummary,
     buildReimbursementCsv,
     extractPdfTextInBrowser,

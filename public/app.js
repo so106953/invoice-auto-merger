@@ -344,7 +344,7 @@
 
     files.forEach((f, idx) => {
       const inv = f.invoice || { category: "other", date: "", time: "", amount: null };
-      const gKey = inv.category === "fuel" ? "__FUEL__" : (inv.category === "hotel_folio" && inv.paired_date) || inv.date || "__NODATE__";
+      const gKey = inv.category === "fuel" ? "__FUEL__" : inv.traj_date || inv.date || "__NODATE__";
       if (gKey !== lastGroup) {
         lastGroup = gKey;
         const d = document.createElement("div");
@@ -788,6 +788,8 @@
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                  if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
+                  if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
                   if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
                     f.invoice.date = fresh.date;
                   }
@@ -815,7 +817,21 @@
         toast("请先添加发票再合并");
         return;
       }
-      toast("正在生成原版无损合并 PDF...");
+      if (!activeTrip.manual_order_locked) {
+        activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+        await persistState();
+        renderTrip();
+      }
+      // 合并前先校验开票日期、用途分类与金额是否完整
+      const check = E.validateInvoicesBeforeMerge(activeTrip.files);
+      if (!check.ok) {
+        const preview = check.issues.slice(0, 6).join("\n");
+        const more = check.issues.length > 6 ? `\n...等共 ${check.issues.length} 项提醒` : "";
+        const go = confirm(`合并前校验发现以下待核对项：\n\n${preview}${more}\n\n点「确定」仍按当前顺序生成合并 PDF；点「取消」返回先修正。`);
+        if (!go) return;
+      } else {
+        toast(`✅ 校验通过（共 ${check.total} 张，含 ${check.auxCount} 张辅助凭证），正在无损合并...`);
+      }
       try {
         const records = await loadAllTripBuffers(activeTrip.files);
         const { bytes, totalPages, skipped } = await E.mergeInvoicesLossless(records);
@@ -1126,6 +1142,8 @@
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
+                  if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
+                  if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
                   if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
                     f.invoice.date = fresh.date;
                   }
