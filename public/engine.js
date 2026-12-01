@@ -775,7 +775,7 @@
 
   async function mergeInvoicesLossless(fileRecords) {
     if (!globalScope.PDFLib) throw new Error("PDF 合并引擎正在加载，请稍后重试");
-    const { PDFDocument } = globalScope.PDFLib;
+    const { PDFDocument, degrees } = globalScope.PDFLib;
     const mergedPdf = await PDFDocument.create();
     let totalPages = 0;
     const skipped = [];
@@ -790,21 +790,28 @@
         for (const idx of pageIndices) {
           const srcPage = srcDoc.getPage(idx);
           const { width, height } = srcPage.getSize();
-          if (width > 650 || height > 900) {
-            // 手机扫描生成的超大页面（如 1053×2628pt 结账单）：无损嵌入并居中排版到标准 A4 纸张（595.28×841.89pt），不压缩不裁切，直接适合 A4 打印
-            const scale = Math.min((A4_W - MARGIN * 2) / width, (A4_H - MARGIN * 2) / height);
+          const rawRot = srcPage.getRotation ? srcPage.getRotation().angle : 0;
+          const rot = ((rawRot % 360) + 360) % 360;
+          // 仅对超出标准 A4 的超大扫描页（如 1053×2628pt）做无损 A4 适配；严格保留原横竖方向与 /Rotate 角度，绝不随意旋转
+          const maxDim = Math.max(width, height);
+          const minDim = Math.min(width, height);
+          if (maxDim > 900 || minDim > 650) {
+            const pageW = width > height ? A4_H : A4_W;
+            const pageH = width > height ? A4_W : A4_H;
+            const scale = Math.min((pageW - MARGIN * 2) / width, (pageH - MARGIN * 2) / height);
             const drawW = width * scale;
             const drawH = height * scale;
             const embedded = await mergedPdf.embedPage(srcPage);
-            const newPage = mergedPdf.addPage([A4_W, A4_H]);
+            const newPage = mergedPdf.addPage([pageW, pageH]);
             newPage.drawPage(embedded, {
-              x: (A4_W - drawW) / 2,
-              y: (A4_H - drawH) / 2,
+              x: (pageW - drawW) / 2,
+              y: (pageH - drawH) / 2,
               width: drawW,
               height: drawH,
             });
+            if (rot !== 0 && degrees) newPage.setRotation(degrees(rot));
           } else {
-            // 电子发票、高铁票、过路费、行程单等标准尺寸 PDF：100% 原版原尺寸无损复制（不放大、不缩小、不压缩）
+            // 电子发票、高铁票、过路费、行程单等标准尺寸 PDF：100% 原版原尺寸原方向无损复制（不放大、不缩小、不压缩、不旋转）
             const [copied] = await mergedPdf.copyPages(srcDoc, [idx]);
             mergedPdf.addPage(copied);
           }
@@ -940,25 +947,72 @@
     return "unknown";
   }
 
+  /**
+   * 读取 JPEG EXIF Orientation（0x0112）以保持手机照片的真实正向显示（不重新编码、零压缩）
+   * 返回需要应用到 PDF 页面的顺时针旋转角度：0 / 90 / 180 / 270
+   */
+  function readJpegExifRotation(arrayBuffer) {
+    try {
+      const view = new DataView(arrayBuffer);
+      if (view.byteLength < 12 || view.getUint16(0, false) !== 0xffd8) return 0;
+      let offset = 2;
+      while (offset + 4 <= view.byteLength) {
+        const marker = view.getUint16(offset, false);
+        offset += 2;
+        if (marker === 0xffe1) {
+          if (offset + 10 > view.byteLength) return 0;
+          if (view.getUint32(offset + 2, false) !== 0x45786966) return 0; // "Exif"
+          const tiffStart = offset + 8;
+          const little = view.getUint16(tiffStart, false) === 0x4949;
+          const firstIfd = view.getUint32(tiffStart + 4, little);
+          const dirStart = tiffStart + firstIfd;
+          if (dirStart + 2 > view.byteLength) return 0;
+          const entries = view.getUint16(dirStart, little);
+          for (let i = 0; i < entries; i++) {
+            const entryOff = dirStart + 2 + i * 12;
+            if (entryOff + 12 > view.byteLength) break;
+            if (view.getUint16(entryOff, little) === 0x0112) {
+              const orient = view.getUint16(entryOff + 8, little);
+              if (orient === 3) return 180;
+              if (orient === 6) return 90;
+              if (orient === 8) return 270;
+              return 0;
+            }
+          }
+          return 0;
+        }
+        if ((marker & 0xff00) !== 0xff00) break;
+        const size = view.getUint16(offset, false);
+        if (size < 2) break;
+        offset += size;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   async function convertImageToPdfBuffer(arrayBuffer, kind) {
     if (!globalScope.PDFLib) throw new Error("PDF 引擎正在加载，请稍后重试");
-    const { PDFDocument } = globalScope.PDFLib;
+    const { PDFDocument, degrees } = globalScope.PDFLib;
     const pdfDoc = await PDFDocument.create();
     const img = kind === "png" ? await pdfDoc.embedPng(arrayBuffer) : await pdfDoc.embedJpg(arrayBuffer);
-    // 无损居中排版到标准 A4 纸张（595.28×841.89pt），小图不放大、大图按比例适应 A4 且零重绘压缩
+    const exifRot = kind === "jpg" ? readJpegExifRotation(arrayBuffer) : 0;
+    // 严格保持原图横竖方向与 EXIF 正向，无损居中排版到对应方向的 A4 纸张（零重绘压缩、小图不放大）
     const A4_W = 595.28;
     const A4_H = 841.89;
     const MARGIN = 24;
-    const scale = Math.min(1, (A4_W - MARGIN * 2) / img.width, (A4_H - MARGIN * 2) / img.height);
+    const pageW = img.width > img.height ? A4_H : A4_W;
+    const pageH = img.width > img.height ? A4_W : A4_H;
+    const scale = Math.min(1, (pageW - MARGIN * 2) / img.width, (pageH - MARGIN * 2) / img.height);
     const drawW = Math.max(40, img.width * scale);
     const drawH = Math.max(40, img.height * scale);
-    const page = pdfDoc.addPage([A4_W, A4_H]);
+    const page = pdfDoc.addPage([pageW, pageH]);
     page.drawImage(img, {
-      x: (A4_W - drawW) / 2,
-      y: (A4_H - drawH) / 2,
+      x: (pageW - drawW) / 2,
+      y: (pageH - drawH) / 2,
       width: drawW,
       height: drawH,
     });
+    if (exifRot !== 0 && degrees) page.setRotation(degrees(exifRot));
     const bytes = await pdfDoc.save({ useObjectStreams: false });
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
