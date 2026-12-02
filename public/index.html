@@ -7,8 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="发票助手" />
-  <link rel="manifest" href="/manifest.json" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json?v=24" />
+  <link rel="icon" type="image/png" href="/icon-192.png?v=24" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=24" />
   <title>出差发票助手 · Web App</title>
   <link rel="stylesheet" href="/style.css" />
   <!-- 原版无损 PDF 拼接 (pdf-lib) + 浏览器端 PDF 文本解析 (pdf.js) + 压缩包自动解压 (JSZip) -->
@@ -43,15 +44,11 @@
     <header class="app-header">
       <div class="header-left">
         <div class="app-logo" aria-label="出差发票助手">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <polyline points="14 2 14 8 20 8"/>
-            <path d="M8 13h8M8 17h5"/>
-          </svg>
+          <img src="/icon-192.png?v=24" alt="出差发票助手" />
         </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v23)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v24)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -231,7 +228,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v23)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v24)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
