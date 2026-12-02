@@ -286,25 +286,85 @@
     });
   });
 
+  let isInvoiceListCollapsed = true;
   let _lastCitySceneKey = "";
+  let _lastWeatherCity = "";
+
+  function formatMdZh(ymd) {
+    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || "";
+    const [, m, d] = ymd.split("-");
+    return `${parseInt(m, 10)}月${parseInt(d, 10)}日`;
+  }
+
+  function computeTripDateRange(trip) {
+    const dates = [];
+    if (trip.start_date) dates.push(trip.start_date);
+    if (trip.end_date) dates.push(trip.end_date);
+    for (const f of trip.files || []) {
+      const inv = f.invoice || {};
+      if (inv.category === "fuel") continue;
+      if (inv.checkin_date && /^\d{4}-\d{2}-\d{2}$/.test(inv.checkin_date)) dates.push(inv.checkin_date);
+      if (inv.date && /^\d{4}-\d{2}-\d{2}$/.test(inv.date)) dates.push(inv.date);
+    }
+    dates.sort();
+    if (!dates.length) return { label: "待定日期", short: "待定日期" };
+    const first = dates[0];
+    const last = dates[dates.length - 1];
+    if (first === last) {
+      return { label: `${formatMdZh(first)}（当天往返）`, short: formatMdZh(first) };
+    }
+    const days = Math.max(1, Math.round((new Date(last) - new Date(first)) / 86400000) + 1);
+    return {
+      label: `${formatMdZh(first)} — ${formatMdZh(last)}（共 ${days} 天）`,
+      short: `${formatMdZh(first)} — ${formatMdZh(last)}`,
+    };
+  }
+
   function updateCityBackdrop(destination) {
     if (!window.CitySkyline) return;
     const scene = window.CitySkyline.resolveCityScene(destination);
     const key = `${scene.id}|${scene.landmark}`;
-    if (key === _lastCitySceneKey) return;
-    _lastCitySceneKey = key;
-    const layer = $("city-skyline-layer");
-    if (layer) {
-      layer.style.opacity = "0";
-      setTimeout(() => {
-        layer.innerHTML = scene.svg;
-        layer.style.opacity = "";
-      }, 120);
+    if (key !== _lastCitySceneKey) {
+      _lastCitySceneKey = key;
+      const layer = $("city-skyline-layer");
+      if (layer) {
+        layer.style.opacity = "0";
+        setTimeout(() => {
+          layer.innerHTML = scene.svg;
+          layer.style.opacity = "";
+        }, 120);
+      }
+      const bgLabel = $("city-bg-label");
+      if (bgLabel) bgLabel.textContent = destination ? `${scene.en} · ${scene.landmark}` : "";
+      const eyebrow = $("hero-eyebrow");
+      if (eyebrow) eyebrow.textContent = `${scene.en} · ${scene.landmark}`;
     }
-    const bgLabel = $("city-bg-label");
-    if (bgLabel) bgLabel.textContent = destination ? `${scene.en} · ${scene.landmark}` : "";
-    const eyebrow = $("hero-eyebrow");
-    if (eyebrow) eyebrow.textContent = `${scene.en} · ${scene.landmark}`;
+
+    // 异步拉取目的地实时天气，展示在行程卡片右上角
+    const badge = $("trip-weather-badge");
+    if (!badge) return;
+    if (!destination) {
+      badge.classList.add("hidden");
+      _lastWeatherCity = "";
+      return;
+    }
+    if (destination === _lastWeatherCity && !badge.classList.contains("hidden")) return;
+    _lastWeatherCity = destination;
+    if (window.CitySkyline.fetchCityWeather) {
+      window.CitySkyline.fetchCityWeather(destination).then((w) => {
+        if (!w || !activeTrip || activeTrip.destination !== destination) return;
+        badge.textContent = `${w.icon} ${w.city} ${w.temp}°C ${w.text}`;
+        badge.classList.remove("hidden");
+      });
+    }
+  }
+
+  const foldBtnEl = $("btn-toggle-fold");
+  if (foldBtnEl) {
+    foldBtnEl.addEventListener("click", () => {
+      isInvoiceListCollapsed = !isInvoiceListCollapsed;
+      renderTrip();
+    });
   }
 
   function renderTrip() {
@@ -328,12 +388,17 @@
 
     $("no-trip-card").classList.add("hidden");
     $("active-trip-panel").classList.remove("hidden");
-    $("hero-title").textContent = `✈️ ${activeTrip.destination}出差`;
+    $("hero-title").textContent = `${activeTrip.destination}出差`;
+
+    const rangeInfo = computeTripDateRange(activeTrip);
+    const rangeEl = $("hero-date-range");
+    if (rangeEl) rangeEl.textContent = `📅 ${rangeInfo.label}`;
+
     const pollMin = cachedEmailCfg ? Number(cachedEmailCfg.poll_min ?? 5) : 5;
     const pollTip = cachedEmailCfg && cachedEmailCfg.username && pollMin > 0
       ? ` · 自动扫邮：每${pollMin}分钟`
       : "";
-    $("hero-meta").textContent = `出发日期：${activeTrip.start_date}${activeTrip.end_date ? ` ~ ${activeTrip.end_date}` : ""} · ${
+    $("hero-meta").textContent = `${
       activeTrip.status === "active" ? "🟢 进行中" : "⏳ 到达出发日自动激活"
     }${pollTip}${activeTrip.last_sync_time ? ` · 上次同步 ${activeTrip.last_sync_time}` : ""}`;
 
@@ -356,12 +421,58 @@
     }
 
     const listEl = $("invoice-list");
+    const foldBtn = $("btn-toggle-fold");
     if (!files.length) {
-      listEl.innerHTML = `<div class="empty-inline">点击上方「📤 手动上传发票」或「📧 同步邮箱」添加发票</div>`;
+      if (foldBtn) foldBtn.classList.add("hidden");
+      listEl.innerHTML = `<div class="empty-inline">点击上方「上传发票 / ZIP / 照片」或「同步邮箱」添加发票</div>`;
       return;
     }
 
+    if (foldBtn) {
+      if (files.length > 1) {
+        foldBtn.classList.remove("hidden");
+        foldBtn.textContent = isInvoiceListCollapsed ? `展开全部 (${files.length}张) ▾` : `收起只看封面 ▴`;
+      } else {
+        foldBtn.classList.add("hidden");
+      }
+    }
+
     listEl.innerHTML = "";
+
+    // 多张发票折叠模式：只展示封面一张（含出差起止日期 + 首张票据信息 + 堆叠层），点一下展开全部
+    if (files.length > 1 && isInvoiceListCollapsed) {
+      const first = files[0];
+      const fInv = first.invoice || { category: "other", date: "", time: "", amount: null };
+      const fMeta = E.CATEGORY_META[fInv.category] || E.CATEGORY_META.other;
+      const amtBadge = typeof fInv.amount === "number" ? `<span class="amt-pill">¥${fInv.amount.toFixed(2)}</span>` : "";
+
+      const deck = document.createElement("div");
+      deck.className = "stack-deck-wrap";
+      deck.innerHTML = `
+        <div class="cover-card">
+          <div class="cover-badge-row">
+            <span class="cover-pill">📑 报销合集封面 · 共 ${files.length} 张</span>
+            <span class="cover-dates">${esc(rangeInfo.short)}</span>
+          </div>
+          <div class="inv-row-top">
+            <span class="idx-dot">1</span>
+            <span class="date-pill">📅 ${esc(fInv.date || "未识别")}${fInv.time ? " " + esc(fInv.time) : ""}</span>
+            <span class="badge-lossless">${esc(fMeta.icon + " " + fMeta.label)}</span>
+            ${amtBadge}
+          </div>
+          <div class="inv-name" style="margin-bottom:4px;">${esc(first.name)}</div>
+          <div style="font-size:11.5px;color:#5a738a;">已折叠其余 <strong>${files.length - 1}</strong> 张票据（含轨迹排序、编辑与长按拖动）</div>
+          <button type="button" class="cover-expand-bar">展开查看全部 ${files.length} 张票据 ▾</button>
+        </div>
+      `;
+      deck.querySelector(".cover-expand-bar").addEventListener("click", () => {
+        isInvoiceListCollapsed = false;
+        renderTrip();
+      });
+      listEl.appendChild(deck);
+      return;
+    }
+
     let lastGroup = null;
 
     files.forEach((f, idx) => {

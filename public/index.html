@@ -51,7 +51,7 @@
         </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v19)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v20)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -96,12 +96,16 @@
             <div>
               <div id="hero-eyebrow" class="hero-eyebrow">BUSINESS TRIP · 商旅行程</div>
               <div id="hero-title" class="hero-title">上海出差</div>
+              <div id="hero-date-range" class="hero-date-range"></div>
               <div id="hero-meta" class="hero-meta">出发日期：2026-12-01</div>
             </div>
-            <button id="btn-end-trip" class="btn btn-danger-outline btn-sm">
-              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
-              结束封存
-            </button>
+            <div class="hero-right">
+              <div id="trip-weather-badge" class="weather-pill hidden"></div>
+              <button id="btn-end-trip" class="btn btn-danger-outline btn-sm">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
+                结束封存
+              </button>
+            </div>
           </div>
           <div id="summary-strip" class="summary-strip hidden"></div>
           <div class="hero-actions">
@@ -135,7 +139,9 @@
         <section class="card list-card">
           <div class="list-header">
             <span>发票轨迹清单（<strong id="file-count">0</strong> 张）</span>
-            <span class="badge-lossless">✋ 长按卡片自由拖动排序</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="btn-toggle-fold" class="fold-toggle-btn hidden" type="button">展开全部 ▾</button>
+            </div>
           </div>
           <div id="invoice-list" class="invoice-list">
             <div class="empty-inline">点击上方「📤 手动上传发票」或「📧 同步邮箱」添加发票</div>
@@ -208,7 +214,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v19)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v20)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>

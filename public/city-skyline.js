@@ -9,6 +9,8 @@
       keys: ["上海", "沪", "虹桥", "浦东", "陆家嘴", "外滩"],
       en: "SHANGHAI",
       landmark: "东方明珠 · 外滩",
+      lat: 31.2304,
+      lon: 121.4737,
       svg: `
         <!-- 外滩海关大楼钟楼 -->
         <rect x="34" y="138" width="62" height="92" rx="2"/>
@@ -52,6 +54,8 @@
       keys: ["北京", "京", "首都", "大兴", "国贸", "中关村", "朝阳", "海淀"],
       en: "BEIJING",
       landmark: "故宫 · 天坛 · CBD",
+      lat: 39.9042,
+      lon: 116.4074,
       svg: `
         <!-- 天坛祈年殿（三重檐圆顶） -->
         <rect x="52" y="196" width="116" height="34" rx="2"/>
@@ -83,6 +87,8 @@
       keys: ["广州", "穗", "白云", "珠江新城", "天河"],
       en: "GUANGZHOU",
       landmark: "广州塔 · 珠江新城",
+      lat: 23.1291,
+      lon: 113.2644,
       svg: `
         <rect x="46" y="146" width="52" height="84" rx="2"/>
         <rect x="112" y="114" width="56" height="116" rx="2"/>
@@ -105,6 +111,8 @@
       keys: ["深圳", "深", "福田", "南山", "宝安", "前海", "蛇口"],
       en: "SHENZHEN",
       landmark: "平安中心 · 春笋",
+      lat: 22.5431,
+      lon: 114.0579,
       svg: `
         <!-- 地王大厦双尖 -->
         <rect x="58" y="112" width="54" height="118" rx="2"/>
@@ -127,6 +135,8 @@
       keys: ["杭州", "杭", "西湖", "萧山", "滨江", "余杭"],
       en: "HANGZHOU",
       landmark: "西湖 · 雷峰塔 · 莲花碗",
+      lat: 30.2741,
+      lon: 120.1551,
       svg: `
         <!-- 西湖远山与断桥 -->
         <path d="M0 230 Q140 164 290 212 T580 198 T800 220 V230 Z" opacity="0.45"/>
@@ -154,6 +164,8 @@
       keys: ["苏州", "苏", "园区", "昆山", "吴江", "姑苏", "金鸡湖"],
       en: "SUZHOU",
       landmark: "东方之门 · 姑苏水乡",
+      lat: 31.2989,
+      lon: 120.5853,
       svg: `
         <!-- 江南马头墙粉墙黛瓦 -->
         <path d="M36 230 V168 H62 V154 H96 V174 H134 V158 H168 V230 Z"/>
@@ -176,6 +188,8 @@
       keys: ["南京", "宁", "禄口", "新街口", "江宁", "玄武"],
       en: "NANJING",
       landmark: "紫峰大厦 · 古都城墙",
+      lat: 32.0603,
+      lon: 118.7969,
       svg: `
         <!-- 明城墙与城门垛口 -->
         <path d="M24 230 V166 H48 V178 H72 V166 H96 V178 H120 V166 H148 V230 Z"/>
@@ -197,6 +211,8 @@
       keys: ["成都", "蓉", "双流", "天府", "锦江"],
       en: "CHENGDU",
       landmark: "天府熊猫塔 · 锦城",
+      lat: 30.5728,
+      lon: 104.0668,
       svg: `
         <!-- 川西远山 -->
         <path d="M0 230 L120 154 L230 198 L360 146 L480 202 L650 158 L800 206 V230 Z" opacity="0.32"/>
@@ -221,6 +237,8 @@
       keys: ["重庆", "渝", "江北", "渝中", "解放碑"],
       en: "CHONGQING",
       landmark: "来福士 · 朝天门 · 山城",
+      lat: 29.563,
+      lon: 106.5516,
       svg: `
         <!-- 洪崖洞层叠山城轮廓 -->
         <rect x="32" y="168" width="110" height="62"/>
@@ -249,6 +267,8 @@
       keys: ["武汉", "汉", "武昌", "汉口", "光谷", "天河机场"],
       en: "WUHAN",
       landmark: "黄鹤楼 · 长江大桥",
+      lat: 30.5928,
+      lon: 114.3055,
       svg: `
         <!-- 黄鹤楼（经典三层飞檐） -->
         <rect x="148" y="182" width="144" height="48"/>
@@ -271,6 +291,8 @@
       keys: ["西安", "陕", "咸阳", "长安", "高新"],
       en: "XI'AN",
       landmark: "大雁塔 · 钟楼 · 古城墙",
+      lat: 34.3416,
+      lon: 108.9398,
       svg: `
         <!-- 古城墙垛口 -->
         <path d="M26 230 V168 H52 V180 H78 V168 H104 V180 H130 V168 H156 V230 Z"/>
@@ -326,5 +348,62 @@
     };
   }
 
-  globalScope.CitySkyline = { resolveCityScene };
+  function decodeWmoWeather(code) {
+    if (code === 0) return { icon: "☀️", text: "晴" };
+    if (code === 1 || code === 2) return { icon: "⛅", text: "多云" };
+    if (code === 3) return { icon: "☁️", text: "阴" };
+    if (code === 45 || code === 48) return { icon: "🌫️", text: "雾" };
+    if (code >= 51 && code <= 57) return { icon: "🌦️", text: "毛毛雨" };
+    if (code >= 61 && code <= 67) return { icon: "🌧️", text: "雨" };
+    if (code >= 71 && code <= 77) return { icon: "❄️", text: "雪" };
+    if (code >= 80 && code <= 82) return { icon: "🌦️", text: "阵雨" };
+    if (code >= 85 && code <= 86) return { icon: "🌨️", text: "阵雪" };
+    if (code >= 95) return { icon: "⛈️", text: "雷阵雨" };
+    return { icon: "🌤️", text: "微风" };
+  }
+
+  const _weatherCache = new Map();
+  async function fetchCityWeather(destination) {
+    const dest = String(destination || "").trim();
+    if (!dest || typeof fetch === "undefined") return null;
+    const cached = _weatherCache.get(dest);
+    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) return cached.data;
+
+    try {
+      const scene = resolveCityScene(dest);
+      let lat = scene.lat;
+      let lon = scene.lon;
+      if (lat == null || lon == null) {
+        const geoResp = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(dest)}&count=1&language=zh&format=json`
+        );
+        if (!geoResp.ok) return null;
+        const geo = await geoResp.json();
+        const hit = geo && geo.results && geo.results[0];
+        if (!hit) return null;
+        lat = hit.latitude;
+        lon = hit.longitude;
+      }
+      const wResp = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`
+      );
+      if (!wResp.ok) return null;
+      const wJson = await wResp.json();
+      const cur = wJson && wJson.current;
+      if (!cur || typeof cur.temperature_2m !== "number") return null;
+      const w = decodeWmoWeather(cur.weather_code);
+      const data = {
+        city: dest,
+        temp: Math.round(cur.temperature_2m),
+        icon: w.icon,
+        text: w.text,
+      };
+      _weatherCache.set(dest, { ts: Date.now(), data });
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  globalScope.CitySkyline = { resolveCityScene, fetchCityWeather };
 })(typeof window !== "undefined" ? window : globalThis);
