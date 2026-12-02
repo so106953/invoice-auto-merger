@@ -286,7 +286,29 @@
     });
   });
 
+  let _lastCitySceneKey = "";
+  function updateCityBackdrop(destination) {
+    if (!window.CitySkyline) return;
+    const scene = window.CitySkyline.resolveCityScene(destination);
+    const key = `${scene.id}|${scene.landmark}`;
+    if (key === _lastCitySceneKey) return;
+    _lastCitySceneKey = key;
+    const layer = $("city-skyline-layer");
+    if (layer) {
+      layer.style.opacity = "0";
+      setTimeout(() => {
+        layer.innerHTML = scene.svg;
+        layer.style.opacity = "";
+      }, 120);
+    }
+    const bgLabel = $("city-bg-label");
+    if (bgLabel) bgLabel.textContent = destination ? `${scene.en} · ${scene.landmark}` : "";
+    const eyebrow = $("hero-eyebrow");
+    if (eyebrow) eyebrow.textContent = `${scene.en} · ${scene.landmark}`;
+  }
+
   function renderTrip() {
+    updateCityBackdrop(activeTrip ? activeTrip.destination : "");
     const chip = $("trip-status-chip");
     if (!activeTrip) {
       chip.className = "status-chip idle";

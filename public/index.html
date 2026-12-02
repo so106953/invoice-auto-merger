@@ -33,24 +33,10 @@
       <g transform="translate(502 192) rotate(-14)" opacity="0.22">
         <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z" stroke="#0284c7" stroke-width="1.6" stroke-linejoin="round" fill="rgba(14,165,233,0.14)" />
       </g>
-      <!-- 极淡商务城市天际线剪影 -->
-      <g opacity="0.065" fill="#0f3d5e" transform="translate(0 970)">
-        <rect x="20" y="130" width="34" height="100" rx="2" />
-        <rect x="64" y="95" width="42" height="135" rx="2" />
-        <rect x="118" y="145" width="28" height="85" rx="2" />
-        <path d="M168 230 V70 L186 42 L204 70 V230 Z" />
-        <rect x="220" y="110" width="46" height="120" rx="2" />
-        <rect x="280" y="150" width="32" height="80" rx="2" />
-        <rect x="330" y="82" width="38" height="148" rx="2" />
-        <path d="M390 230 V58 L402 20 L414 58 V230 Z" />
-        <rect x="436" y="122" width="48" height="108" rx="2" />
-        <rect x="498" y="96" width="36" height="134" rx="2" />
-        <rect x="548" y="140" width="44" height="90" rx="2" />
-        <path d="M614 230 V78 L634 48 L654 78 V230 Z" />
-        <rect x="670" y="118" width="40" height="112" rx="2" />
-        <rect x="724" y="138" width="52" height="92" rx="2" />
-      </g>
+      <!-- 动态目的地标志性建筑剪影（去上海显示东方明珠/外滩，去北京显示故宫/天坛/CBD 等） -->
+      <g id="city-skyline-layer" class="city-skyline-layer" transform="translate(0 945)"></g>
     </svg>
+    <div id="city-bg-label" class="city-bg-label"></div>
   </div>
   <div class="webapp-shell">
     <!-- 顶部应用栏 -->
@@ -65,7 +51,7 @@
         </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v18)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v19)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -108,7 +94,7 @@
           </svg>
           <div class="hero-top">
             <div>
-              <div class="hero-eyebrow">BUSINESS TRIP · 商旅行程</div>
+              <div id="hero-eyebrow" class="hero-eyebrow">BUSINESS TRIP · 商旅行程</div>
               <div id="hero-title" class="hero-title">上海出差</div>
               <div id="hero-meta" class="hero-meta">出发日期：2026-12-01</div>
             </div>
@@ -222,7 +208,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v18)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v19)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
@@ -278,6 +264,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/engine.js"></script>
+  <script src="/city-skyline.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

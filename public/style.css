@@ -40,6 +40,25 @@ body {
   pointer-events: none;
 }
 
+.city-skyline-layer {
+  color: #0c4a6e;
+  fill: #0c4a6e;
+  opacity: 0.125;
+  transition: opacity 0.45s ease;
+}
+
+.city-bg-label {
+  position: fixed;
+  right: 16px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(12, 74, 110, 0.24);
+  pointer-events: none;
+  text-transform: uppercase;
+}
+
 .ico {
   width: 15px;
   height: 15px;
