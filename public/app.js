@@ -193,20 +193,21 @@
     } catch (_) {}
   }
 
-  // 原文件直开预览（不经任何 Canvas 渲染，直接加载原版 PDF 二进制流）
+  // 预览原版 PDF（仅预览渲染，100% 不改动原版 PDF 二进制；支持双指手势放大缩小 + 双击缩放 + 系统直开原文件）
   async function openPdfPreview(bufferOrBytes, title, downloadName = "") {
     if (currentPreviewBlobUrl) {
       URL.revokeObjectURL(currentPreviewBlobUrl);
       currentPreviewBlobUrl = null;
     }
-    const blob = new Blob([bufferOrBytes], { type: "application/pdf" });
+    const rawBytes = bufferOrBytes instanceof Uint8Array ? bufferOrBytes : new Uint8Array(bufferOrBytes);
+    const blob = new Blob([rawBytes], { type: "application/pdf" });
     currentPreviewBlobUrl = URL.createObjectURL(blob);
 
     const modal = $("preview-modal");
     const pagesBox = $("preview-pages");
     const dlBtn = $("btn-preview-download");
     $("preview-title").textContent = title || "原版 PDF 预览";
-    $("preview-sub").textContent = `原版 PDF 文件 · ${formatBytes(blob.size)}（零渲染直开）`;
+    $("preview-sub").textContent = `原版 PDF 文件 · ${formatBytes(blob.size)}（支持双指手势缩放，原文件无损）`;
 
     if (downloadName) {
       previewDownloadPayload = { bytes: bufferOrBytes, name: downloadName };
@@ -218,13 +219,108 @@
 
     pagesBox.style.padding = "0";
     pagesBox.innerHTML = `
-      <div style="width:100%;padding:8px 12px;background:#1e293b;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span style="color:#cbd5e1;font-size:12px;">原生 PDF 查看器（若手机内嵌仅显首页，点右侧直接用系统打开完整原文件）</span>
+      <div style="width:100%;padding:8px 12px;background:#1e3a52;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;position:sticky;top:0;z-index:5;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" id="pv-zoom-out" class="btn btn-sm btn-secondary" style="padding:4px 10px;">－</button>
+          <button type="button" id="pv-zoom-reset" class="btn btn-sm btn-secondary" style="padding:4px 9px;min-width:54px;">100%</button>
+          <button type="button" id="pv-zoom-in" class="btn btn-sm btn-secondary" style="padding:4px 10px;">＋</button>
+        </div>
         <a href="${currentPreviewBlobUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-primary" style="text-decoration:none;">↗️ 系统打开原文件</a>
       </div>
-      <iframe class="native-pdf-frame" src="${currentPreviewBlobUrl}#view=FitH" title="原版PDF预览"></iframe>
+      <div id="pv-viewport" style="width:100%;flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px 10px 36px;touch-action:pan-x pan-y;">
+        <div id="pv-stage" style="width:100%;max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px;transform-origin:top left;">
+          <div class="empty-inline" style="color:#cbd5e1;">正在加载高清预览（原文件零改动）...</div>
+        </div>
+      </div>
     `;
     modal.classList.remove("hidden");
+
+    const stage = $("pv-stage");
+    const zoomResetBtn = $("pv-zoom-reset");
+    let zoomScale = 1;
+    const applyZoom = (next) => {
+      zoomScale = Math.min(3.5, Math.max(0.7, Math.round(next * 100) / 100));
+      stage.style.width = `${Math.round(zoomScale * 100)}%`;
+      if (zoomResetBtn) zoomResetBtn.textContent = `${Math.round(zoomScale * 100)}%`;
+    };
+
+    $("pv-zoom-out").addEventListener("click", () => applyZoom(zoomScale - 0.25));
+    $("pv-zoom-in").addEventListener("click", () => applyZoom(zoomScale + 0.25));
+    zoomResetBtn.addEventListener("click", () => applyZoom(1));
+
+    // 双指捏合手势缩放 + 双击快速放大/还原
+    const vpEl = $("pv-viewport");
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let lastTapTs = 0;
+    vpEl.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartScale = zoomScale;
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTapTs < 280) {
+          applyZoom(zoomScale > 1.2 ? 1 : 2);
+          lastTapTs = 0;
+        } else {
+          lastTapTs = now;
+        }
+      }
+    }, { passive: true });
+    vpEl.addEventListener("touchmove", (e) => {
+      if (e.touches.length === 2 && pinchStartDist > 10) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        applyZoom(pinchStartScale * (dist / pinchStartDist));
+      }
+    }, { passive: false });
+    vpEl.addEventListener("touchend", () => { pinchStartDist = 0; });
+
+    // 使用 pdf.js 逐页高清渲染（不裁剪边缘，完整展示全部页面；若不可用则回退原生 iframe）
+    if (window.pdfjsLib) {
+      try {
+        if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+        }
+        const pdf = await window.pdfjsLib.getDocument({
+          data: rawBytes.slice(0),
+          cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/",
+          cMapPacked: true,
+          standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/",
+        }).promise;
+        $("preview-sub").textContent = `原版 PDF · 共 ${pdf.numPages} 页 · ${formatBytes(blob.size)}（双指可放大缩小，原文件无损）`;
+        stage.innerHTML = "";
+        const dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const page = await pdf.getPage(p);
+          const baseVp = page.getViewport({ scale: 1 });
+          const renderScale = Math.min(2.4, (720 / Math.max(300, baseVp.width)) * dpr);
+          const vp = page.getViewport({ scale: renderScale });
+          const wrap = document.createElement("div");
+          wrap.className = "preview-page-wrap";
+          const label = document.createElement("div");
+          label.className = "preview-page-label";
+          label.textContent = `第 ${p} / ${pdf.numPages} 页`;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(vp.width);
+          canvas.height = Math.round(vp.height);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          wrap.appendChild(label);
+          wrap.appendChild(canvas);
+          stage.appendChild(wrap);
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        }
+        return;
+      } catch (_) {}
+    }
+    stage.innerHTML = `<iframe class="native-pdf-frame" style="min-height:78vh;" src="${currentPreviewBlobUrl}#view=FitH" title="原版PDF预览"></iframe>`;
   }
 
   function toast(msg) {
@@ -782,8 +878,9 @@
     archivedTrips.forEach((a, idx) => {
       const div = document.createElement("div");
       div.className = "arch-item";
+      const archDateTitle = a.date_range || (a.end_date && a.end_date !== a.start_date ? `${a.start_date} 至 ${a.end_date}` : a.start_date);
       div.innerHTML = `
-        <div style="font-weight:800;font-size:14px;">📦 ${esc(a.start_date)} ${esc(a.destination)}出差（已封存）</div>
+        <div style="font-weight:800;font-size:14px;">📦 ${esc(archDateTitle)} · ${esc(a.destination)}出差（已封存）</div>
         <div style="font-size:12px;color:#64748b;margin-top:4px;">
           封存于 ${esc(a.ended_at)} · ${a.file_count} 张发票 · ${a.total_pages} 页 · 报销总额 ¥${(a.reimbursable_amount || 0).toFixed(2)}
         </div>
@@ -973,6 +1070,30 @@
     return records;
   }
 
+  function computeInvoiceDateSpan(files, fallbackStart) {
+    const collect = (includeFuel) => {
+      const ds = [];
+      for (const f of files || []) {
+        const inv = f.invoice || {};
+        if (!includeFuel && inv.category === "fuel") continue;
+        if (inv.checkin_date && /^\d{4}-\d{2}-\d{2}$/.test(inv.checkin_date)) ds.push(inv.checkin_date);
+        if (inv.date && /^\d{4}-\d{2}-\d{2}$/.test(inv.date)) ds.push(inv.date);
+      }
+      return ds.sort();
+    };
+    let ds = collect(false);
+    if (!ds.length) ds = collect(true);
+    const startDate = ds.length ? ds[0] : (fallbackStart || localTodayStr());
+    const endDate = ds.length ? ds[ds.length - 1] : startDate;
+    const same = startDate === endDate;
+    return {
+      startDate,
+      endDate,
+      fileTag: same ? startDate : `${startDate}至${endDate}`,
+      displayRange: same ? startDate : `${startDate} 至 ${endDate}`,
+    };
+  }
+
   async function endAndArchiveTrip() {
     if (!activeTrip) {
       toast("当前没有进行中的行程");
@@ -981,10 +1102,11 @@
     if (!confirm(`确定结束【${activeTrip.destination}出差】并自动归档封存吗？`)) return;
 
     const files = activeTrip.files || [];
+    const span = computeInvoiceDateSpan(files, activeTrip.start_date);
     let pdfBlobKey = "";
     let totalPages = 0;
-    const pdfName = `${activeTrip.start_date}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
-    const csvName = `${activeTrip.start_date}_${activeTrip.destination}出差_报销明细.csv`;
+    const pdfName = `${span.fileTag}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
+    const csvName = `${span.fileTag}_${activeTrip.destination}出差_报销明细.csv`;
 
     if (files.length > 0) {
       toast("正在原版无损合并并封存...");
@@ -1006,7 +1128,9 @@
     archivedTrips.unshift({
       id: activeTrip.id,
       destination: activeTrip.destination,
-      start_date: activeTrip.start_date,
+      start_date: span.startDate,
+      end_date: span.endDate,
+      date_range: span.displayRange,
       ended_at: new Date().toLocaleString("zh-CN"),
       file_count: files.length,
       total_pages: totalPages,
@@ -1151,7 +1275,8 @@
       try {
         const records = await loadAllTripBuffers(activeTrip.files);
         const { bytes, totalPages, skipped } = await E.mergeInvoicesLossless(records);
-        const name = `${activeTrip.start_date}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
+        const span = computeInvoiceDateSpan(activeTrip.files, activeTrip.start_date);
+        const name = `${span.fileTag}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
         latestMerged = { bytes, name, totalPages, sizeText: formatBytes(bytes.byteLength) };
         renderMergedReadyCard();
         const skTip = skipped.length ? `（跳过 ${skipped.length} 个加密/损坏文件）` : "";
@@ -1195,7 +1320,8 @@
       try {
         const records = await loadAllTripBuffers(activeTrip.files);
         const { bytes, totalPages } = await E.mergeInvoicesLossless(records);
-        const name = `${activeTrip.start_date}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
+        const span = computeInvoiceDateSpan(activeTrip.files, activeTrip.start_date);
+        const name = `${span.fileTag}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
         latestMerged = { bytes, name, totalPages, sizeText: formatBytes(bytes.byteLength) };
         renderMergedReadyCard();
         await openPdfPreview(bytes, `合集预览（共 ${totalPages} 页）· ${activeTrip.destination}出差`, name);
