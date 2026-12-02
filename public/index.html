@@ -17,20 +17,55 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 </head>
 <body>
-  <!-- 方案 C · 晴空微风：文艺淡彩呼吸背景光晕 -->
+  <!-- 方案 C · 晴空微风 + 商务出差航线暗纹背景 -->
   <div class="ambient-bg" aria-hidden="true">
     <div class="ambient-orb orb-sky"></div>
     <div class="ambient-orb orb-mint"></div>
     <div class="ambient-orb orb-blush"></div>
+    <svg class="travel-grid-svg" viewBox="0 0 800 1200" fill="none" preserveAspectRatio="xMidYMid slice">
+      <!-- 极淡经纬航线弧线 -->
+      <path d="M-40 240 Q 260 60 520 210 T 860 120" stroke="#0284c7" stroke-width="1.3" stroke-dasharray="5 7" opacity="0.16" />
+      <path d="M-30 560 Q 320 420 580 540 T 850 430" stroke="#0d9488" stroke-width="1.1" stroke-dasharray="4 8" opacity="0.12" />
+      <circle cx="150" cy="176" r="4" fill="#0284c7" opacity="0.22" />
+      <circle cx="150" cy="176" r="11" stroke="#0284c7" stroke-width="1" opacity="0.14" />
+      <circle cx="628" cy="186" r="3.5" fill="#10b981" opacity="0.24" />
+      <!-- 航线纸飞机 -->
+      <g transform="translate(502 192) rotate(-14)" opacity="0.22">
+        <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z" stroke="#0284c7" stroke-width="1.6" stroke-linejoin="round" fill="rgba(14,165,233,0.14)" />
+      </g>
+      <!-- 极淡商务城市天际线剪影 -->
+      <g opacity="0.065" fill="#0f3d5e" transform="translate(0 970)">
+        <rect x="20" y="130" width="34" height="100" rx="2" />
+        <rect x="64" y="95" width="42" height="135" rx="2" />
+        <rect x="118" y="145" width="28" height="85" rx="2" />
+        <path d="M168 230 V70 L186 42 L204 70 V230 Z" />
+        <rect x="220" y="110" width="46" height="120" rx="2" />
+        <rect x="280" y="150" width="32" height="80" rx="2" />
+        <rect x="330" y="82" width="38" height="148" rx="2" />
+        <path d="M390 230 V58 L402 20 L414 58 V230 Z" />
+        <rect x="436" y="122" width="48" height="108" rx="2" />
+        <rect x="498" y="96" width="36" height="134" rx="2" />
+        <rect x="548" y="140" width="44" height="90" rx="2" />
+        <path d="M614 230 V78 L634 48 L654 78 V230 Z" />
+        <rect x="670" y="118" width="40" height="112" rx="2" />
+        <rect x="724" y="138" width="52" height="92" rx="2" />
+      </g>
+    </svg>
   </div>
   <div class="webapp-shell">
     <!-- 顶部应用栏 -->
     <header class="app-header">
       <div class="header-left">
-        <div class="app-logo">发票</div>
+        <div class="app-logo" aria-label="出差发票助手">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M8 13h8M8 17h5"/>
+          </svg>
+        </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">原版无损 · 轨迹排序 · 原文件预览 (v17)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v18)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -54,31 +89,57 @@
 
       <!-- 无行程时的引导 -->
       <section id="no-trip-card" class="card empty-card">
-        <div class="empty-emoji">✈️</div>
-        <div class="empty-title">暂无进行中的出差行程</div>
+        <div class="empty-badge" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </div>
+        <div class="empty-title">开启你的下一段商旅报销</div>
         <div class="empty-desc">在上方输入如「下周一去上海出差」即可开启行程；期间同步邮箱或手动上传发票，自动按行踪轨迹排列（酒店跟当天、油票放最后）。</div>
       </section>
 
       <!-- 进行中行程面板 -->
       <div id="active-trip-panel" class="hidden">
         <section class="card trip-hero">
+          <svg class="hero-watermark" viewBox="0 0 180 70" fill="none" aria-hidden="true">
+            <path d="M6 54 Q 68 8 152 24" stroke="currentColor" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.28"/>
+            <path d="M168 18L153 27L158 22L151 17L168 18Z" fill="currentColor" opacity="0.32"/>
+            <circle cx="8" cy="54" r="3" fill="currentColor" opacity="0.28"/>
+          </svg>
           <div class="hero-top">
             <div>
+              <div class="hero-eyebrow">BUSINESS TRIP · 商旅行程</div>
               <div id="hero-title" class="hero-title">上海出差</div>
               <div id="hero-meta" class="hero-meta">出发日期：2026-12-01</div>
             </div>
-            <button id="btn-end-trip" class="btn btn-danger-outline btn-sm">🛑 行程结束封存</button>
+            <button id="btn-end-trip" class="btn btn-danger-outline btn-sm">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
+              结束封存
+            </button>
           </div>
           <div id="summary-strip" class="summary-strip hidden"></div>
           <div class="hero-actions">
             <label class="btn btn-secondary upload-label">
-              📤 上传发票 / ZIP / 照片
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              上传发票 / ZIP / 照片
               <input id="file-picker" type="file" multiple hidden />
             </label>
-            <button id="btn-sync-email" class="btn btn-secondary">📧 同步邮箱</button>
-            <button id="btn-resort" class="btn btn-secondary">🧭 轨迹排序</button>
-            <button id="btn-preview-merged" class="btn btn-secondary">📄 原文件预览合集</button>
-            <button id="btn-merge-export" class="btn btn-primary" style="grid-column: span 2;">⚡ 生成原版无损合并 PDF</button>
+            <button id="btn-sync-email" class="btn btn-secondary">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              同步邮箱
+            </button>
+            <button id="btn-resort" class="btn btn-secondary">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+              轨迹排序
+            </button>
+            <button id="btn-preview-merged" class="btn btn-secondary">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              原文件预览合集
+            </button>
+            <button id="btn-merge-export" class="btn btn-primary" style="grid-column: span 2;">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              生成原版无损合并 PDF
+            </button>
           </div>
           <!-- 合并完成后持久显示的下载 / 原文件预览 / 分享卡片 -->
           <div id="merged-ready-card" class="merged-ready-card hidden"></div>
@@ -161,7 +222,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v17)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v18)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
@@ -192,18 +253,24 @@
       </div>
     </div>
 
-    <!-- 底部原生风格 Tab 栏 -->
+    <!-- 底部原生风格悬浮胶囊 Tab 栏 -->
     <nav class="bottom-nav">
       <button class="nav-item active" data-view="trip">
-        <span class="nav-icon">✈️</span>
+        <span class="nav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </span>
         <span class="nav-text">出差行程</span>
       </button>
       <button class="nav-item" data-view="archive">
-        <span class="nav-icon">📦</span>
+        <span class="nav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5" rx="1.5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+        </span>
         <span class="nav-text">已封存</span>
       </button>
       <button class="nav-item" data-view="email">
-        <span class="nav-icon">📧</span>
+        <span class="nav-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        </span>
         <span class="nav-text">邮箱/设置</span>
       </button>
     </nav>
