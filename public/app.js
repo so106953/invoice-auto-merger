@@ -868,6 +868,36 @@
     window.addEventListener("mouseup", onEnd);
   }
 
+  function resolveArchiveDateRange(a) {
+    let s = a.start_date || "";
+    let e = a.end_date || "";
+    if (!e || e === s) {
+      // 兼容旧版已封存记录：直接从封存的报销明细 CSV 解析全部发票的最早与最晚日期
+      const csv = String(a.csv_text || "");
+      const lines = csv.split(/\r?\n/).slice(1);
+      const nonFuelDates = [];
+      const allDates = [];
+      for (const ln of lines) {
+        const m = ln.match(/"\d+","(20\d{2}-\d{2}-\d{2})"/);
+        if (m) {
+          allDates.push(m[1]);
+          if (!ln.includes("油票")) nonFuelDates.push(m[1]);
+        }
+      }
+      const picked = (nonFuelDates.length ? nonFuelDates : allDates).sort();
+      if (picked.length) {
+        s = picked[0];
+        e = picked[picked.length - 1];
+      }
+    }
+    if (!e) e = s;
+    const same = !s || s === e;
+    const zh = same ? formatMdZh(s) : `${formatMdZh(s)} — ${formatMdZh(e)}`;
+    const ymd = same ? s : `${s} 至 ${e}`;
+    const fileTag = same ? s : `${s}至${e}`;
+    return { start: s, end: e, zh, ymd, fileTag };
+  }
+
   function renderArchive() {
     const box = $("archive-list");
     if (!archivedTrips.length) {
@@ -878,10 +908,13 @@
     archivedTrips.forEach((a, idx) => {
       const div = document.createElement("div");
       div.className = "arch-item";
-      const archDateTitle = a.date_range || (a.end_date && a.end_date !== a.start_date ? `${a.start_date} 至 ${a.end_date}` : a.start_date);
+      const dr = resolveArchiveDateRange(a);
+      const pdfDlName = `${dr.fileTag}_${a.destination}出差_报销发票原版合集.pdf`;
+      const csvDlName = `${dr.fileTag}_${a.destination}出差_报销明细.csv`;
       div.innerHTML = `
-        <div style="font-weight:800;font-size:14px;">📦 ${esc(archDateTitle)} · ${esc(a.destination)}出差（已封存）</div>
-        <div style="font-size:12px;color:#64748b;margin-top:4px;">
+        <div style="font-weight:800;font-size:14.5px;">📦 ${esc(a.destination)}出差（已封存）</div>
+        <div class="hero-date-range" style="margin-top:6px;">📅 发票日期：${esc(dr.zh)}（${esc(dr.ymd)}）</div>
+        <div style="font-size:12px;color:#64748b;margin-top:6px;">
           封存于 ${esc(a.ended_at)} · ${a.file_count} 张发票 · ${a.total_pages} 页 · 报销总额 ¥${(a.reimbursable_amount || 0).toFixed(2)}
         </div>
         <div class="arch-actions">
@@ -893,16 +926,16 @@
       `;
       div.querySelector(".prev-arch-btn").addEventListener("click", async () => {
         const bytes = await getArchivePdfBytes(a);
-        if (bytes) openPdfPreview(bytes, a.pdf_name, a.pdf_name);
+        if (bytes) openPdfPreview(bytes, pdfDlName, pdfDlName);
         else toast("该封存记录无 PDF 文件");
       });
       div.querySelector(".dl-pdf-btn").addEventListener("click", async () => {
         const bytes = await getArchivePdfBytes(a);
-        if (bytes) downloadBlob(bytes, a.pdf_name, "application/pdf");
+        if (bytes) downloadBlob(bytes, pdfDlName, "application/pdf");
         else toast("该封存记录无 PDF 文件");
       });
       div.querySelector(".dl-csv-btn").addEventListener("click", () => {
-        if (a.csv_text) downloadBlob(a.csv_text, a.csv_name, "text/csv;charset=utf-8");
+        if (a.csv_text) downloadBlob(a.csv_text, csvDlName, "text/csv;charset=utf-8");
       });
       div.querySelector(".rm-arch-btn").addEventListener("click", async () => {
         if (!confirm("确定删除这条封存记录吗？")) return;
