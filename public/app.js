@@ -490,9 +490,10 @@
     const rangeEl = $("hero-date-range");
     if (rangeEl) rangeEl.textContent = `📅 ${rangeInfo.label}`;
 
+    const enabledEmails = getEnabledEmailAccounts();
     const pollMin = cachedEmailCfg ? Number(cachedEmailCfg.poll_min ?? 5) : 5;
-    const pollTip = cachedEmailCfg && cachedEmailCfg.username && pollMin > 0
-      ? ` · 自动扫邮：每${pollMin}分钟`
+    const pollTip = enabledEmails.length > 0 && pollMin > 0
+      ? ` · 自动扫邮(${enabledEmails.length}个邮箱)：每${pollMin}分钟`
       : "";
     $("hero-meta").textContent = `${
       activeTrip.status === "active" ? "🟢 进行中" : "⏳ 到达出发日自动激活"
@@ -1394,9 +1395,157 @@
     window.location.href = `/?v=${Date.now()}`;
   });
 
-  // 邮箱配置与定时自动同步
+  // 多邮箱配置、脱敏隐藏防误触与定时自动同步
+  let editingEmailId = null;
+
+  function normalizeEmailCfg(raw) {
+    if (!raw) return { accounts: [], poll_min: 5 };
+    if (Array.isArray(raw.accounts)) {
+      return {
+        accounts: raw.accounts.map((a, i) => ({
+          id: a.id || `acc_${Date.now()}_${i}`,
+          host: a.host || "imap.qq.com",
+          username: a.username || "",
+          password: a.password || "",
+          only_kw: a.only_kw !== false,
+          enabled: a.enabled !== false,
+        })),
+        poll_min: Number(raw.poll_min ?? 5),
+      };
+    }
+    // 兼容旧版单邮箱存储，自动平滑迁移为多邮箱数组第 1 项
+    const accs = [];
+    if (raw.username || raw.password) {
+      accs.push({
+        id: "acc_legacy_1",
+        host: raw.host || "imap.qq.com",
+        username: raw.username || "",
+        password: raw.password || "",
+        only_kw: raw.only_kw !== false,
+        enabled: true,
+      });
+    }
+    return { accounts: accs, poll_min: Number(raw.poll_min ?? 5) };
+  }
+
+  function getEnabledEmailAccounts() {
+    if (!cachedEmailCfg || !Array.isArray(cachedEmailCfg.accounts)) return [];
+    return cachedEmailCfg.accounts.filter((a) => a.enabled !== false && a.host && a.username && a.password);
+  }
+
+  function maskEmailAddr(addr) {
+    const s = String(addr || "").trim();
+    const at = s.indexOf("@");
+    if (at <= 1) return s || "未填写邮箱";
+    const name = s.slice(0, at);
+    const domain = s.slice(at);
+    const head = name.slice(0, Math.min(3, name.length));
+    return `${head}***${domain}`;
+  }
+
+  function openEmailEditor(acc = null) {
+    const box = $("email-editor-box");
+    editingEmailId = acc ? acc.id : null;
+    $("email-editor-title").textContent = acc ? `编辑邮箱（${maskEmailAddr(acc.username)}）` : "添加新同步邮箱";
+    $("em-host").value = (acc && acc.host) || "imap.qq.com";
+    const presetSel = $("em-preset");
+    if (Array.from(presetSel.options).some((o) => o.value === $("em-host").value)) {
+      presetSel.value = $("em-host").value;
+    }
+    $("em-user").value = (acc && acc.username) || "";
+    $("em-pass").value = (acc && acc.password) || "";
+    $("em-pass").type = "password";
+    $("em-only-kw").checked = acc ? acc.only_kw !== false : true;
+    box.classList.remove("hidden");
+  }
+
+  function closeEmailEditor() {
+    editingEmailId = null;
+    $("em-pass").type = "password";
+    $("email-editor-box").classList.add("hidden");
+  }
+
+  function renderEmailAccounts() {
+    const box = $("email-accounts-list");
+    if (!box) return;
+    const accs = (cachedEmailCfg && cachedEmailCfg.accounts) || [];
+    if (!accs.length) {
+      box.innerHTML = `<div class="empty-inline" style="padding:14px 8px;">暂未绑定邮箱，点右上角「＋ 添加邮箱」配置（支持添加多个邮箱同时同步）</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    accs.forEach((acc, idx) => {
+      const item = document.createElement("div");
+      item.className = `email-acc-item${acc.enabled === false ? " disabled" : ""}`;
+      item.innerHTML = `
+        <div class="email-acc-top">
+          <div>
+            <div class="email-acc-name">🔒 ${esc(maskEmailAddr(acc.username))}</div>
+            <div class="email-acc-meta">${esc(acc.host)} · 授权码已隐藏保护 · ${acc.only_kw !== false ? "仅抓取发票邮件" : "扫描全部附件"}</div>
+          </div>
+          <label class="chk" style="font-size:12px;font-weight:700;color:#0369a1;flex-shrink:0;">
+            <input type="checkbox" class="acc-enable-chk" ${acc.enabled !== false ? "checked" : ""} />
+            <span>启用</span>
+          </label>
+        </div>
+        <div class="email-acc-actions">
+          <button type="button" class="btn btn-sm btn-secondary acc-test-btn">🔍 测试</button>
+          <button type="button" class="btn btn-sm btn-secondary acc-edit-btn">✏️ 编辑</button>
+          <button type="button" class="btn btn-sm btn-danger-outline acc-del-btn">删除</button>
+        </div>
+      `;
+      item.querySelector(".acc-enable-chk").addEventListener("change", async (e) => {
+        accs[idx].enabled = e.target.checked;
+        await E.dbSet("email_cfg", cachedEmailCfg);
+        renderEmailAccounts();
+        renderTrip();
+        toast(e.target.checked ? "已启用该邮箱同步" : "已暂停该邮箱同步");
+      });
+      item.querySelector(".acc-test-btn").addEventListener("click", async (e) => {
+        await withBusyButton(e.currentTarget, "测试中...", async () => {
+          try {
+            const resp = await fetch("/api/scan-email", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ imap_host: acc.host, username: acc.username, password: acc.password, test_only: true }),
+            });
+            const data = await resp.json();
+            toast(data.ok ? `✅ ${maskEmailAddr(acc.username)} 连接成功！` : `❌ ${data.error || "连接失败"}`);
+          } catch (_) {
+            toast("❌ 无法连接测试接口，请检查网络");
+          }
+        });
+      });
+      item.querySelector(".acc-edit-btn").addEventListener("click", () => openEmailEditor(acc));
+      item.querySelector(".acc-del-btn").addEventListener("click", async () => {
+        if (!confirm(`确定删除已绑定的邮箱 ${maskEmailAddr(acc.username)} 吗？`)) return;
+        accs.splice(idx, 1);
+        await E.dbSet("email_cfg", cachedEmailCfg);
+        closeEmailEditor();
+        renderEmailAccounts();
+        renderTrip();
+        toast("已删除该邮箱配置");
+      });
+      box.appendChild(item);
+    });
+  }
+
   $("em-preset").addEventListener("change", (e) => {
     $("em-host").value = e.target.value;
+  });
+  $("btn-add-email").addEventListener("click", () => openEmailEditor(null));
+  $("btn-close-email-editor").addEventListener("click", closeEmailEditor);
+  $("btn-toggle-pass").addEventListener("click", () => {
+    const inp = $("em-pass");
+    inp.type = inp.type === "password" ? "text" : "password";
+  });
+  $("em-poll-min").addEventListener("change", async (e) => {
+    if (!cachedEmailCfg) cachedEmailCfg = { accounts: [], poll_min: 5 };
+    cachedEmailCfg.poll_min = parseInt(e.target.value, 10) || 0;
+    await E.dbSet("email_cfg", cachedEmailCfg);
+    setupAutoEmailPoller();
+    renderTrip();
+    toast(cachedEmailCfg.poll_min > 0 ? `已设为每 ${cachedEmailCfg.poll_min} 分钟自动扫描` : "已关闭自动刷新（仅手动同步）");
   });
 
   async function syncEmail(silent = false) {
@@ -1405,9 +1554,12 @@
       if (!silent) toast("请先开启处于进行中的出差行程");
       return;
     }
-    const cfg = cachedEmailCfg || (await E.dbGet("email_cfg", null));
-    if (!cfg || !cfg.username || !cfg.password) {
-      if (!silent) toast("请先在底部【📧 邮箱/设置】填写邮箱账号与授权码");
+    if (!cachedEmailCfg) {
+      cachedEmailCfg = normalizeEmailCfg(await E.dbGet("email_cfg", null));
+    }
+    const accounts = getEnabledEmailAccounts();
+    if (!accounts.length) {
+      if (!silent) toast("请先在底部【邮箱/设置】添加并启用至少一个邮箱");
       return;
     }
     isSyncingEmail = true;
@@ -1418,85 +1570,114 @@
       syncBtn.disabled = true;
       syncBtn.textContent = "📧 扫描中...";
     }
-    if (!silent) toast("正在连接邮箱增量扫描发票、ZIP 及票根附件...");
+    if (!silent) toast(`正在增量扫描 ${accounts.length} 个邮箱的发票与压缩包附件...`);
     try {
-      // 仅把已完整识别的发票 hash 传给后端跳过，未识别完的仍允许带上下文补全
-      const knownHashes = (activeTrip.files || [])
-        .filter((f) => f.sha256 && f.invoice && f.invoice.date && f.invoice.category !== "other")
-        .map((f) => f.sha256);
+      const knownSet = new Set(
+        (activeTrip.files || [])
+          .filter((f) => f.sha256 && f.invoice && f.invoice.date && f.invoice.category !== "other")
+          .map((f) => f.sha256)
+      );
 
-      const resp = await fetch("/api/scan-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imap_host: cfg.host,
-          username: cfg.username,
-          password: cfg.password,
-          since_date: activeTrip.start_date,
-          only_invoice_keywords: cfg.only_kw,
-          known_hashes: knownHashes,
-        }),
-      });
-      const data = await resp.json();
-      activeTrip.last_sync_time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
-      await persistState();
-      if (!data.ok) {
-        if (!silent) toast(data.error || "邮箱同步失败");
-        return;
-      }
-      const files = data.files || [];
-      if (!files.length) {
-        renderTrip();
-        if (!silent) {
-          toast(data.skipped_known > 0 ? `邮箱扫描完成，${data.skipped_known} 张已有发票已增量跳过，暂无新增` : "邮箱扫描完成，暂无新增发票附件");
+      let totalAdded = 0;
+      let totalUpdated = 0;
+      let totalZips = 0;
+      let totalSkipped = 0;
+      let anyHasMore = false;
+      const errors = [];
+
+      for (let ai = 0; ai < accounts.length; ai++) {
+        const acc = accounts[ai];
+        if (!silent && accounts.length > 1) {
+          toast(`正在扫描第 ${ai + 1}/${accounts.length} 个邮箱（${maskEmailAddr(acc.username)}）...`);
         }
-        return;
-      }
-      const beforeCount = (activeTrip.files || []).length;
-      const entries = [];
-      for (const f of files) {
-        const bin = atob(f.base64);
-        const u8 = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-        let finalBuf = u8.buffer;
-        let finalName = f.name;
-        const kind = E.detectFileMagic(finalBuf);
-        if (kind === "jpg" || kind === "png") {
-          try {
-            finalBuf = await E.convertImageToPdfBuffer(finalBuf, kind);
-            finalName = `${finalName.replace(/\.[^.]+$/, "")}.pdf`;
-          } catch (_) {
+        try {
+          const resp = await fetch("/api/scan-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              imap_host: acc.host,
+              username: acc.username,
+              password: acc.password,
+              since_date: activeTrip.start_date,
+              only_invoice_keywords: acc.only_kw !== false,
+              known_hashes: [...knownSet],
+            }),
+          });
+          const data = await resp.json();
+          if (!data.ok) {
+            errors.push(`${maskEmailAddr(acc.username)}：${data.error || "同步失败"}`);
             continue;
           }
+          totalZips += Number(data.unpacked_zips || 0);
+          totalSkipped += Number(data.skipped_known || 0);
+          if (data.has_more) anyHasMore = true;
+
+          const files = data.files || [];
+          if (!files.length) continue;
+
+          const entries = [];
+          for (const f of files) {
+            const bin = atob(f.base64);
+            const u8 = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+            let finalBuf = u8.buffer;
+            let finalName = f.name;
+            const kind = E.detectFileMagic(finalBuf);
+            if (kind === "jpg" || kind === "png") {
+              try {
+                finalBuf = await E.convertImageToPdfBuffer(finalBuf, kind);
+                finalName = `${finalName.replace(/\.[^.]+$/, "")}.pdf`;
+              } catch (_) {
+                continue;
+              }
+            }
+            entries.push({
+              name: finalName,
+              buffer: finalBuf,
+              from_archive: f.from_archive || "",
+              zip_inner_path: f.zip_inner_path || "",
+              zip_entry_date: f.zip_entry_date || "",
+              zip_meta_text: f.zip_meta_text || "",
+              subject: f.subject || "",
+              mail_body: f.mail_body || "",
+              mail_date: f.mail_date || "",
+            });
+          }
+          const res = await addPdfBuffers(entries, "email");
+          totalAdded += res ? res.added : 0;
+          totalUpdated += res ? res.updated : 0;
+          for (const f of activeTrip.files || []) {
+            if (f.sha256) knownSet.add(f.sha256);
+          }
+        } catch (_) {
+          errors.push(`${maskEmailAddr(acc.username)}：网络连接失败`);
         }
-        entries.push({
-          name: finalName,
-          buffer: finalBuf,
-          from_archive: f.from_archive || "",
-          zip_inner_path: f.zip_inner_path || "",
-          zip_entry_date: f.zip_entry_date || "",
-          zip_meta_text: f.zip_meta_text || "",
-          subject: f.subject || "",
-          mail_body: f.mail_body || "",
-          mail_date: f.mail_date || "",
-        });
       }
-      const res = await addPdfBuffers(entries, "email");
-      const newlyAdded = res ? res.added : (activeTrip.files || []).length - beforeCount;
-      const newlyUpdated = res ? res.updated : 0;
-      const moreTip = data.has_more ? "（附件较多，再点一次「同步邮箱」可继续拉取剩余批次）" : "";
-      if (newlyAdded > 0) {
-        const zipNote = data.unpacked_zips > 0 ? `（含 ${data.unpacked_zips} 个压缩包自动解压）` : "";
-        const msg = `新归集 ${newlyAdded} 张发票${zipNote}，已按行踪轨迹排好序！${moreTip}`;
+
+      activeTrip.last_sync_time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      await persistState();
+      renderTrip();
+
+      const moreTip = anyHasMore ? "（附件较多，再点一次「同步邮箱」可继续拉取剩余批次）" : "";
+      const errTip = errors.length ? `（部分失败：${errors[0]}）` : "";
+      if (totalAdded > 0) {
+        const zipNote = totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "";
+        const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按行踪轨迹排好序！${moreTip}${errTip}`;
         sendAppNotification(`📧 ${activeTrip.destination}出差收到新发票`, msg);
         toast(msg);
-      } else if (newlyUpdated > 0 && !silent) {
-        toast(`已从压缩包/邮件补全识别 ${newlyUpdated} 张发票的日期与类型！${moreTip}`);
+      } else if (totalUpdated > 0 && !silent) {
+        toast(`已从压缩包/邮件补全识别 ${totalUpdated} 张发票！${moreTip}${errTip}`);
       } else if (!silent) {
-        toast(`邮箱扫描完成，暂无新增发票（已有发票已自动去重）${moreTip}`);
+        if (errors.length === accounts.length) {
+          toast(`邮箱同步失败：${errors[0]}`);
+        } else {
+          toast(
+            totalSkipped > 0
+              ? `已扫描 ${accounts.length} 个邮箱，${totalSkipped} 张已有发票自动去重，暂无新增${errTip}`
+              : `已扫描 ${accounts.length} 个邮箱，暂无新增发票附件${errTip}`
+          );
+        }
       }
-    } catch (_) {
-      if (!silent) toast("邮箱扫描连接失败，请检查网络或直接点「上传发票 / ZIP」");
     } finally {
       isSyncingEmail = false;
       if (!silent && syncBtn) {
@@ -1517,7 +1698,7 @@
 
   function maybeAutoSyncEmail() {
     if (!activeTrip || activeTrip.status !== "active") return;
-    if (!cachedEmailCfg || !cachedEmailCfg.username || !cachedEmailCfg.password) return;
+    if (!getEnabledEmailAccounts().length) return;
     const pollMin = Number(cachedEmailCfg.poll_min ?? 5);
     if (!pollMin || pollMin <= 0) return;
     if (Date.now() - lastAutoSyncTs >= pollMin * 60 * 1000 - 5000) {
@@ -1549,18 +1730,42 @@
   );
 
   $("btn-save-email").addEventListener("click", async () => {
-    const cfg = {
-      host: $("em-host").value.trim(),
-      username: $("em-user").value.trim(),
-      password: $("em-pass").value.trim(),
-      poll_min: parseInt($("em-poll-min").value, 10) || 0,
-      only_kw: $("em-only-kw").checked,
-    };
-    cachedEmailCfg = cfg;
-    await E.dbSet("email_cfg", cfg);
+    const host = $("em-host").value.trim();
+    const username = $("em-user").value.trim();
+    const password = $("em-pass").value.trim();
+    const only_kw = $("em-only-kw").checked;
+    if (!host || !username || !password) {
+      toast("请填写完整的 IMAP 服务器、邮箱账号和授权码");
+      return;
+    }
+    if (!cachedEmailCfg || !Array.isArray(cachedEmailCfg.accounts)) {
+      cachedEmailCfg = { accounts: [], poll_min: parseInt($("em-poll-min").value, 10) || 5 };
+    }
+    if (editingEmailId) {
+      const target = cachedEmailCfg.accounts.find((a) => a.id === editingEmailId);
+      if (target) {
+        target.host = host;
+        target.username = username;
+        target.password = password;
+        target.only_kw = only_kw;
+      }
+    } else {
+      cachedEmailCfg.accounts.push({
+        id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        host,
+        username,
+        password,
+        only_kw,
+        enabled: true,
+      });
+    }
+    cachedEmailCfg.poll_min = parseInt($("em-poll-min").value, 10) || 0;
+    await E.dbSet("email_cfg", cachedEmailCfg);
+    closeEmailEditor();
+    renderEmailAccounts();
     setupAutoEmailPoller();
     renderTrip();
-    toast(cfg.poll_min > 0 ? `已保存！行程中将每 ${cfg.poll_min} 分钟自动刷新邮箱` : "已保存（已关闭自动刷新）");
+    toast(`✅ 已安全保存并隐藏（当前共 ${cachedEmailCfg.accounts.length} 个邮箱）`);
   });
 
   $("btn-sync-email").addEventListener("click", () => syncEmail(false));
@@ -1597,15 +1802,10 @@
   async function init() {
     activeTrip = await E.dbGet("active_trip", null);
     archivedTrips = await E.dbGet("archived_trips", []);
-    cachedEmailCfg = await E.dbGet("email_cfg", null);
+    cachedEmailCfg = normalizeEmailCfg(await E.dbGet("email_cfg", null));
     await migrateLegacyBlobs();
-    if (cachedEmailCfg) {
-      $("em-host").value = cachedEmailCfg.host || "imap.qq.com";
-      $("em-user").value = cachedEmailCfg.username || "";
-      $("em-pass").value = cachedEmailCfg.password || "";
-      $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? 5);
-      $("em-only-kw").checked = cachedEmailCfg.only_kw !== false;
-    }
+    $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? 5);
+    renderEmailAccounts();
     updateNotifyStatusUI();
     setupAutoEmailPoller();
     renderTrip();

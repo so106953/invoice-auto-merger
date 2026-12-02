@@ -51,7 +51,7 @@
         </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v22)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v23)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -163,34 +163,58 @@
     <!-- 页面 3：邮箱自动同步设置 -->
     <main id="view-email" class="view">
       <section class="card">
-        <div class="section-title">📧 邮箱 IMAP 自动拉取配置</div>
-        <p class="hint-text">配置后可在出差期间一键从邮箱拉取发票 PDF 附件（需部署到 Vercel 或配合本地后端运行 `/api/scan-email`；即使不配邮箱，手动上传、自动识别、轨迹排序与原版无损合并也可 100% 离线使用）。</p>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+          <div class="section-title" style="margin-bottom:0;">📧 多邮箱 IMAP 自动同步</div>
+          <button id="btn-add-email" class="btn btn-primary btn-sm" type="button">＋ 添加邮箱</button>
+        </div>
+        <p class="hint-text">已保存的邮箱账号与授权码默认脱敏隐藏防误触，支持同时绑定多个邮箱（如 QQ 邮箱 + 企业邮箱）一键同步抓取发票与压缩包。</p>
 
-        <div class="field">
-          <label>邮箱服务商预设</label>
-          <select id="em-preset">
-            <option value="imap.qq.com">QQ 邮箱 (imap.qq.com)</option>
-            <option value="imap.163.com">网易 163 邮箱 (imap.163.com)</option>
-            <option value="imap.exmail.qq.com">腾讯企业邮箱</option>
-            <option value="imap.qiye.aliyun.com">阿里企业邮箱</option>
-            <option value="imap.gmail.com">Gmail</option>
-            <option value="outlook.office365.com">Outlook / Office365</option>
-          </select>
+        <!-- 已保存的多邮箱脱敏列表 -->
+        <div id="email-accounts-list" class="email-acc-list"></div>
+
+        <!-- 折叠式邮箱添加/编辑表单（默认隐藏，点“添加邮箱”或“编辑”展开） -->
+        <div id="email-editor-box" class="email-editor-box hidden">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <strong id="email-editor-title" style="font-size:13.5px;color:#0369a1;">添加新邮箱</strong>
+            <button id="btn-close-email-editor" class="btn btn-sm btn-secondary" type="button">收起 ✕</button>
+          </div>
+          <div class="field">
+            <label>邮箱服务商预设</label>
+            <select id="em-preset">
+              <option value="imap.qq.com">QQ 邮箱 (imap.qq.com)</option>
+              <option value="imap.163.com">网易 163 邮箱 (imap.163.com)</option>
+              <option value="imap.exmail.qq.com">腾讯企业邮箱</option>
+              <option value="imap.qiye.aliyun.com">阿里企业邮箱</option>
+              <option value="imap.gmail.com">Gmail</option>
+              <option value="outlook.office365.com">Outlook / Office365</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>IMAP 服务器</label>
+            <input id="em-host" type="text" value="imap.qq.com" />
+          </div>
+          <div class="field">
+            <label>邮箱账号</label>
+            <input id="em-user" type="email" placeholder="yourname@qq.com" />
+          </div>
+          <div class="field">
+            <label>IMAP 授权码（仅保存在你的手机本地浏览器）</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="em-pass" type="password" placeholder="请输入邮箱 IMAP 授权码" style="flex:1;" />
+              <button id="btn-toggle-pass" class="mini-btn" type="button" title="显示/隐藏授权码">👁️</button>
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="chk"><input id="em-only-kw" type="checkbox" checked /><span>仅抓取发票/行程/酒店/油票相关邮件</span></label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-test-email" class="btn btn-secondary" style="flex:1;" type="button">🔍 测试连接</button>
+            <button id="btn-save-email" class="btn btn-primary" style="flex:1.4;" type="button">💾 保存并隐藏</button>
+          </div>
         </div>
-        <div class="field">
-          <label>IMAP 服务器</label>
-          <input id="em-host" type="text" value="imap.qq.com" />
-        </div>
-        <div class="field">
-          <label>邮箱账号</label>
-          <input id="em-user" type="email" placeholder="yourname@qq.com" />
-        </div>
-        <div class="field">
-          <label>IMAP 授权码（仅保存在你的手机本地浏览器）</label>
-          <input id="em-pass" type="password" placeholder="请输入邮箱 IMAP 授权码" />
-        </div>
-        <div class="field">
-          <label>自动刷新邮箱频率（行程进行中自动静默扫描）</label>
+
+        <div class="field" style="margin-top:12px;margin-bottom:0;">
+          <label>全局自动刷新频率（行程进行中静默扫描所有已启用邮箱）</label>
           <select id="em-poll-min">
             <option value="0">关闭自动刷新（仅手动同步）</option>
             <option value="1">每 1 分钟刷新一次</option>
@@ -200,13 +224,6 @@
             <option value="30">每 30 分钟刷新一次</option>
           </select>
         </div>
-        <div class="field-row">
-          <label class="chk"><input id="em-only-kw" type="checkbox" checked /><span>仅抓取发票/行程/酒店/油票相关邮件</span></label>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btn-test-email" class="btn btn-secondary" style="flex:1;">🔍 测试连接</button>
-          <button id="btn-save-email" class="btn btn-primary" style="flex:1.4;">💾 保存邮箱与刷新设置</button>
-        </div>
       </section>
 
       <section class="card" style="margin-top:12px;">
@@ -214,7 +231,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v22)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v23)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
