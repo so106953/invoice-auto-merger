@@ -47,6 +47,29 @@
   let currentPreviewBlobUrl = null;
   let latestMerged = null; // { bytes, name, totalPages, sizeText }
   const blobCache = new Map(); // blob_key -> ArrayBuffer / Uint8Array
+  let archivedHashes = new Set(); // 已封存历史行程的全部发票 SHA-256，防止新行程重复扫入旧邮件
+  let archivedFileNames = new Set(); // 兼容 v26 前已封存行程（从历史 CSV 还原文件名防重复扫入）
+
+  function rebuildArchivedIndex() {
+    for (const a of archivedTrips || []) {
+      if (Array.isArray(a.file_hashes)) {
+        a.file_hashes.forEach((h) => { if (h) archivedHashes.add(h); });
+      }
+      if (Array.isArray(a.file_names)) {
+        a.file_names.forEach((n) => { if (n) archivedFileNames.add(n); });
+      } else if (a.csv_text) {
+        // 兼容旧封存记录：从报销明细 CSV 第 7 列提取文件名
+        const lines = String(a.csv_text).split(/\r?\n/).slice(1);
+        for (const ln of lines) {
+          const cols = ln.match(/"((?:""|[^"])*)"/g);
+          if (cols && cols.length >= 7) {
+            const fn = cols[6].slice(1, -1).replace(/""/g, '"').trim();
+            if (fn) archivedFileNames.add(fn);
+          }
+        }
+      }
+    }
+  }
 
   function localTodayStr() {
     return E.formatLocalDateYMD(new Date());
@@ -1014,6 +1037,10 @@
         toast(`正在解析发票 ${idx}/${total}：${item.name.slice(0, 24)}...`);
       }
       const hash = await E.sha256Hex(item.buffer);
+      // 防重铁律：邮箱自动扫描绝不把之前已封存行程里的旧发票再扫进新行程（手动上传不受限制）
+      if (source === "email" && (archivedHashes.has(hash) || archivedFileNames.has(item.name))) {
+        continue;
+      }
       const blobKey = `inv_${hash}`;
       const extraCtx = buildItemExtraCtx(item);
       const existing = existingByHash.get(hash);
@@ -1159,6 +1186,12 @@
     const sum = E.computeSummary(files);
     const csvText = E.buildReimbursementCsv(files);
     const oldBlobKeys = files.map((f) => f.blob_key).filter(Boolean);
+    const fileHashes = files.map((f) => f.sha256).filter(Boolean);
+    const fileNames = files.map((f) => f.name).filter(Boolean);
+    fileHashes.forEach((h) => archivedHashes.add(h));
+    fileNames.forEach((n) => archivedFileNames.add(n));
+    await E.dbSet("archived_hashes", [...archivedHashes]);
+    await E.dbSet("archived_filenames", [...archivedFileNames]);
     archivedTrips.unshift({
       id: activeTrip.id,
       destination: activeTrip.destination,
@@ -1169,6 +1202,8 @@
       file_count: files.length,
       total_pages: totalPages,
       reimbursable_amount: sum.reimbursable_amount,
+      file_hashes: fileHashes,
+      file_names: fileNames,
       pdf_name: pdfName,
       pdf_blob_key: pdfBlobKey,
       csv_name: csvName,
@@ -1572,11 +1607,12 @@
     }
     if (!silent) toast(`正在增量扫描 ${accounts.length} 个邮箱的发票与压缩包附件...`);
     try {
-      const knownSet = new Set(
-        (activeTrip.files || [])
+      const knownSet = new Set([
+        ...(activeTrip.files || [])
           .filter((f) => f.sha256 && f.invoice && f.invoice.date && f.invoice.category !== "other")
-          .map((f) => f.sha256)
-      );
+          .map((f) => f.sha256),
+        ...archivedHashes,
+      ]);
 
       let totalAdded = 0;
       let totalUpdated = 0;
@@ -1802,6 +1838,9 @@
   async function init() {
     activeTrip = await E.dbGet("active_trip", null);
     archivedTrips = await E.dbGet("archived_trips", []);
+    archivedHashes = new Set((await E.dbGet("archived_hashes", [])) || []);
+    archivedFileNames = new Set((await E.dbGet("archived_filenames", [])) || []);
+    rebuildArchivedIndex();
     cachedEmailCfg = normalizeEmailCfg(await E.dbGet("email_cfg", null));
     await migrateLegacyBlobs();
     $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? 5);
