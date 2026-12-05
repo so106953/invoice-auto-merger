@@ -430,11 +430,10 @@
     const first = dates[0];
     const last = dates[dates.length - 1];
     if (first === last) {
-      return { label: `${formatMdZh(first)}（当天往返）`, short: formatMdZh(first) };
+      return { label: `出差日期：${formatMdZh(first)}`, short: formatMdZh(first) };
     }
-    const days = Math.max(1, Math.round((new Date(last) - new Date(first)) / 86400000) + 1);
     return {
-      label: `${formatMdZh(first)} — ${formatMdZh(last)}（共 ${days} 天）`,
+      label: `出差日期：${formatMdZh(first)} — ${formatMdZh(last)}`,
       short: `${formatMdZh(first)} — ${formatMdZh(last)}`,
     };
   }
