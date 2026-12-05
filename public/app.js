@@ -444,13 +444,24 @@
     const key = `${scene.id}|${scene.landmark}`;
     if (key !== _lastCitySceneKey) {
       _lastCitySceneKey = key;
+      const photoBg = $("city-photo-bg");
       const layer = $("city-skyline-layer");
-      if (layer) {
-        layer.style.opacity = "0";
-        setTimeout(() => {
-          layer.innerHTML = scene.svg;
-          layer.style.opacity = "";
-        }, 120);
+      if (photoBg && scene.bgImage) {
+        photoBg.style.backgroundImage = `url("${scene.bgImage}")`;
+        photoBg.classList.add("visible");
+        if (layer) layer.style.opacity = "0";
+      } else {
+        if (photoBg) {
+          photoBg.classList.remove("visible");
+          photoBg.style.backgroundImage = "";
+        }
+        if (layer) {
+          layer.style.opacity = "0";
+          setTimeout(() => {
+            layer.innerHTML = scene.svg;
+            layer.style.opacity = "";
+          }, 120);
+        }
       }
       const bgLabel = $("city-bg-label");
       if (bgLabel) bgLabel.textContent = destination ? `${scene.en} · ${scene.landmark}` : "";
@@ -468,6 +479,10 @@
     }
     const renderWeatherBadge = (w) => {
       if (!w || !activeTrip || activeTrip.destination !== destination) return;
+      document.body.dataset.weather = w.kind || "cloudy";
+      if (window.CitySkyline && window.CitySkyline.startWeatherCanvas) {
+        window.CitySkyline.startWeatherCanvas($("weather-fx-canvas"), w.kind || "cloudy");
+      }
       badge.className = `weather-pill wk-${w.kind || "cloudy"}`;
       const rangeStr = w.tMin != null && w.tMax != null ? `${w.tMin}°~${w.tMax}°` : "";
       const humStr = w.humidity != null ? `湿度${w.humidity}%` : "";

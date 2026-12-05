@@ -9,6 +9,7 @@
       keys: ["上海", "沪", "虹桥", "浦东", "陆家嘴", "外滩"],
       en: "SHANGHAI",
       landmark: "东方明珠 · 外滩",
+      bgImage: "/bg/shanghai.jpg",
       lat: 31.2304,
       lon: 121.4737,
       svg: `
@@ -54,6 +55,7 @@
       keys: ["北京", "京", "首都", "大兴", "国贸", "中关村", "朝阳", "海淀"],
       en: "BEIJING",
       landmark: "故宫 · 天坛 · CBD",
+      bgImage: "/bg/beijing.jpg",
       lat: 39.9042,
       lon: 116.4074,
       svg: `
@@ -84,9 +86,10 @@
     },
     {
       id: "guangzhou",
-      keys: ["广州", "穗", "白云", "珠江新城", "天河"],
+      keys: ["广州", "广东", "穗", "白云", "珠江新城", "天河", "佛山", "东莞"],
       en: "GUANGZHOU",
       landmark: "广州塔 · 珠江新城",
+      bgImage: "/bg/guangzhou.jpg",
       lat: 23.1291,
       lon: 113.2644,
       svg: `
@@ -111,6 +114,7 @@
       keys: ["深圳", "深", "福田", "南山", "宝安", "前海", "蛇口"],
       en: "SHENZHEN",
       landmark: "平安中心 · 春笋",
+      bgImage: "/bg/shenzhen.jpg",
       lat: 22.5431,
       lon: 114.0579,
       svg: `
@@ -508,5 +512,202 @@
     }
   }
 
-  globalScope.CitySkyline = { resolveCityScene, fetchCityWeather };
+  /**
+   * 实时动态天气粒子引擎（Canvas 2D，自动适配晴/夜/多云/阴/雨/雪/雷阵雨/雾，隐藏页面自动暂停省电）
+   */
+  let _wxRaf = null;
+  let _wxKind = "";
+  let _wxResizeBound = false;
+
+  function startWeatherCanvas(canvas, kind) {
+    if (!canvas || typeof window === "undefined") return;
+    if (kind === _wxKind && _wxRaf) return;
+    if (_wxRaf) {
+      cancelAnimationFrame(_wxRaf);
+      _wxRaf = null;
+    }
+    _wxKind = kind || "";
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    if (!_wxResizeBound) {
+      _wxResizeBound = true;
+      window.addEventListener("resize", resize);
+    }
+
+    const W = () => window.innerWidth;
+    const H = () => window.innerHeight;
+
+    // 按天气类型初始化对应物理粒子
+    const particles = [];
+    if (kind === "rain" || kind === "thunder") {
+      const count = kind === "thunder" ? 95 : 68;
+      for (let i = 0; i < count; i++) {
+        const depth = Math.random();
+        particles.push({
+          x: Math.random() * W(),
+          y: Math.random() * H(),
+          len: 14 + depth * 22,
+          vy: 9 + depth * 10,
+          vx: -1.8 - depth * 1.6,
+          alpha: 0.16 + depth * 0.28,
+          w: 0.9 + depth * 0.7,
+        });
+      }
+    } else if (kind === "snow") {
+      for (let i = 0; i < 65; i++) {
+        const depth = Math.random();
+        particles.push({
+          x: Math.random() * W(),
+          y: Math.random() * H(),
+          r: 1.4 + depth * 3.2,
+          vy: 0.7 + depth * 1.4,
+          phase: Math.random() * Math.PI * 2,
+          amp: 0.4 + depth * 0.9,
+          alpha: 0.35 + depth * 0.5,
+        });
+      }
+    } else if (kind === "partly" || kind === "cloudy" || kind === "fog") {
+      const count = kind === "fog" ? 7 : 6;
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x: Math.random() * (W() + 300) - 150,
+          y: kind === "fog" ? H() * (0.42 + Math.random() * 0.45) : H() * (0.04 + Math.random() * 0.34),
+          rx: 130 + Math.random() * 160,
+          ry: kind === "fog" ? 50 + Math.random() * 45 : 36 + Math.random() * 34,
+          vx: (kind === "fog" ? 0.22 : 0.18) + Math.random() * 0.24,
+          alpha: kind === "cloudy" ? 0.22 + Math.random() * 0.14 : kind === "fog" ? 0.28 + Math.random() * 0.16 : 0.16 + Math.random() * 0.12,
+        });
+      }
+    } else if (kind === "sunny") {
+      for (let i = 0; i < 26; i++) {
+        particles.push({
+          x: Math.random() * W(),
+          y: Math.random() * H() * 0.78,
+          r: 1.5 + Math.random() * 2.8,
+          vx: 0.12 + Math.random() * 0.22,
+          vy: -0.08 - Math.random() * 0.14,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    } else if (kind === "night") {
+      for (let i = 0; i < 42; i++) {
+        particles.push({
+          x: Math.random() * W(),
+          y: Math.random() * H() * 0.55,
+          r: 0.8 + Math.random() * 1.6,
+          phase: Math.random() * Math.PI * 2,
+          speed: 0.02 + Math.random() * 0.03,
+        });
+      }
+    }
+
+    let t = 0;
+    let flashAlpha = 0;
+    let nextFlashAt = 160 + Math.random() * 220;
+
+    const tick = () => {
+      _wxRaf = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      t += 1;
+      const w = W();
+      const h = H();
+      ctx.clearRect(0, 0, w, h);
+
+      if (kind === "sunny") {
+        // 右上角温暖柔光斜射光束
+        const pulse = 0.5 + 0.5 * Math.sin(t * 0.015);
+        const grad = ctx.createRadialGradient(w * 0.88, h * 0.06, 12, w * 0.88, h * 0.06, w * 0.85);
+        grad.addColorStop(0, `rgba(255, 236, 170, ${0.32 + pulse * 0.1})`);
+        grad.addColorStop(0.45, `rgba(255, 244, 200, ${0.12 + pulse * 0.04})`);
+        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // 漂浮金色微光尘埃
+        for (const p of particles) {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.phase += 0.03;
+          if (p.x > w + 10) p.x = -10;
+          if (p.y < -10) p.y = h * 0.78;
+          const a = 0.2 + 0.35 * (0.5 + 0.5 * Math.sin(p.phase));
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 214, 102, ${a})`;
+          ctx.fill();
+        }
+      } else if (kind === "night") {
+        // 柔和星光闪烁
+        for (const p of particles) {
+          p.phase += p.speed;
+          const a = 0.2 + 0.65 * (0.5 + 0.5 * Math.sin(p.phase));
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(254, 243, 199, ${a})`;
+          ctx.fill();
+        }
+      } else if (kind === "partly" || kind === "cloudy" || kind === "fog") {
+        for (const c of particles) {
+          c.x += c.vx;
+          if (c.x - c.rx > w + 60) c.x = -c.rx - 40;
+          const grad = ctx.createRadialGradient(c.x, c.y, c.ry * 0.1, c.x, c.y, c.rx);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${c.alpha})`);
+          grad.addColorStop(0.6, `rgba(241, 245, 249, ${c.alpha * 0.55})`);
+          grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, c.rx, c.ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "rain" || kind === "thunder") {
+        ctx.lineCap = "round";
+        for (const d of particles) {
+          d.x += d.vx;
+          d.y += d.vy;
+          if (d.y > h + 20) { d.y = -20; d.x = Math.random() * (w + 80); }
+          if (d.x < -30) d.x = w + 20;
+          ctx.strokeStyle = `rgba(14, 116, 144, ${d.alpha})`;
+          ctx.lineWidth = d.w;
+          ctx.beginPath();
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x + d.vx * 2.4, d.y + d.len);
+          ctx.stroke();
+        }
+        if (kind === "thunder") {
+          if (t >= nextFlashAt) {
+            flashAlpha = 0.28;
+            nextFlashAt = t + 180 + Math.random() * 260;
+          }
+          if (flashAlpha > 0.01) {
+            ctx.fillStyle = `rgba(224, 242, 254, ${flashAlpha})`;
+            ctx.fillRect(0, 0, w, h);
+            flashAlpha *= 0.86;
+          }
+        }
+      } else if (kind === "snow") {
+        for (const s of particles) {
+          s.phase += 0.025;
+          s.y += s.vy;
+          s.x += Math.sin(s.phase) * s.amp;
+          if (s.y > h + 10) { s.y = -10; s.x = Math.random() * w; }
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 255, 255, ${s.alpha})`;
+          ctx.fill();
+        }
+      }
+    };
+
+    tick();
+  }
+
+  globalScope.CitySkyline = { resolveCityScene, fetchCityWeather, startWeatherCanvas };
 })(typeof window !== "undefined" ? window : globalThis);

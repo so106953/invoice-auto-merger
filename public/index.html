@@ -17,8 +17,9 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 </head>
 <body>
-  <!-- 方案 C · 晴空微风 + 商务出差航线暗纹背景 -->
+  <!-- 方案 C · 晴空微风 + 真实城市水彩地标背景 + 实时动态天气粒子层 -->
   <div class="ambient-bg" aria-hidden="true">
+    <div id="city-photo-bg" class="city-photo-bg"></div>
     <div class="ambient-orb orb-sky"></div>
     <div class="ambient-orb orb-mint"></div>
     <div class="ambient-orb orb-blush"></div>
@@ -33,9 +34,10 @@
       <g transform="translate(502 192) rotate(-14)" opacity="0.22">
         <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z" stroke="#0284c7" stroke-width="1.6" stroke-linejoin="round" fill="rgba(14,165,233,0.14)" />
       </g>
-      <!-- 动态目的地标志性建筑剪影（去上海显示东方明珠/外滩，去北京显示故宫/天坛/CBD 等） -->
+      <!-- 兜底矢量城市地标剪影（无实景水彩图城市时自动展示） -->
       <g id="city-skyline-layer" class="city-skyline-layer" transform="translate(0 945)"></g>
     </svg>
+    <canvas id="weather-fx-canvas" class="weather-fx-canvas"></canvas>
     <div id="city-bg-label" class="city-bg-label"></div>
   </div>
   <div class="webapp-shell">
@@ -51,7 +53,7 @@
         </div>
         <div>
           <div class="app-title">出差发票助手</div>
-          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v28)</div>
+          <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动 (v29)</div>
         </div>
       </div>
       <div id="trip-status-chip" class="status-chip idle">待命</div>
@@ -231,7 +233,7 @@
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v28)</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v29)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
