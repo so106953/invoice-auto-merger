@@ -459,7 +459,7 @@
       if (eyebrow) eyebrow.textContent = `${scene.en} · ${scene.landmark}`;
     }
 
-    // 异步拉取目的地实时天气，展示在行程卡片右上角
+    // 异步拉取目的地真实天气（带动效 SVG + 今日高低温 + 点击查看体感/湿度/风速并刷新）
     const badge = $("trip-weather-badge");
     if (!badge) return;
     if (!destination) {
@@ -467,14 +467,35 @@
       _lastWeatherCity = "";
       return;
     }
+    const renderWeatherBadge = (w) => {
+      if (!w || !activeTrip || activeTrip.destination !== destination) return;
+      badge.className = `weather-pill wk-${w.kind || "cloudy"}`;
+      const rangeStr = w.tMin != null && w.tMax != null ? `${w.tMin}°~${w.tMax}°` : "";
+      const humStr = w.humidity != null ? `湿度${w.humidity}%` : "";
+      const subText = [rangeStr, humStr].filter(Boolean).join(" · ");
+      badge.innerHTML = `
+        ${w.svg || ""}
+        <div class="w-text-col">
+          <span class="w-main-line">${esc(w.city)} ${w.temp}°C ${esc(w.text)}</span>
+          ${subText ? `<span class="w-sub-line">${esc(subText)}</span>` : ""}
+        </div>
+      `;
+      badge.onclick = async () => {
+        const feelsTip = w.feels != null ? `体感 ${w.feels}°C` : "";
+        const windTip = w.wind != null ? `风速 ${w.wind} km/h` : "";
+        const detail = [`${w.city}实时天气：${w.text} ${w.temp}°C`, feelsTip, rangeStr ? `今日 ${rangeStr}` : "", humStr, windTip]
+          .filter(Boolean)
+          .join(" · ");
+        toast(detail);
+        const fresh = await window.CitySkyline.fetchCityWeather(destination, true);
+        if (fresh) renderWeatherBadge(fresh);
+      };
+      badge.classList.remove("hidden");
+    };
     if (destination === _lastWeatherCity && !badge.classList.contains("hidden")) return;
     _lastWeatherCity = destination;
     if (window.CitySkyline.fetchCityWeather) {
-      window.CitySkyline.fetchCityWeather(destination).then((w) => {
-        if (!w || !activeTrip || activeTrip.destination !== destination) return;
-        badge.textContent = `${w.icon} ${w.city} ${w.temp}°C ${w.text}`;
-        badge.classList.remove("hidden");
-      });
+      window.CitySkyline.fetchCityWeather(destination).then(renderWeatherBadge);
     }
   }
 

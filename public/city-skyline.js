@@ -348,31 +348,125 @@
     };
   }
 
-  function decodeWmoWeather(code) {
-    if (code === 0) return { icon: "☀️", text: "晴" };
-    if (code === 1 || code === 2) return { icon: "⛅", text: "多云" };
-    if (code === 3) return { icon: "☁️", text: "阴" };
-    if (code === 45 || code === 48) return { icon: "🌫️", text: "雾" };
-    if (code >= 51 && code <= 57) return { icon: "🌦️", text: "毛毛雨" };
-    if (code >= 61 && code <= 67) return { icon: "🌧️", text: "雨" };
-    if (code >= 71 && code <= 77) return { icon: "❄️", text: "雪" };
-    if (code >= 80 && code <= 82) return { icon: "🌦️", text: "阵雨" };
-    if (code >= 85 && code <= 86) return { icon: "🌨️", text: "阵雪" };
-    if (code >= 95) return { icon: "⛈️", text: "雷阵雨" };
-    return { icon: "🌤️", text: "微风" };
+  // 补充常见省份/商旅城市精准坐标（避免输入“广东”“浙江”等省份时地理编码落到偏远山区导致温度失真）
+  const EXTRA_COORDS = {
+    广东: [23.1291, 113.2644], 浙江: [30.2741, 120.1551], 江苏: [32.0603, 118.7969],
+    四川: [30.5728, 104.0668], 湖北: [30.5928, 114.3055], 陕西: [34.3416, 108.9398],
+    福建: [26.0745, 119.2965], 福州: [26.0745, 119.2965], 厦门: [24.4798, 118.0894],
+    山东: [36.6512, 117.1201], 济南: [36.6512, 117.1201], 青岛: [36.0671, 120.3826],
+    湖南: [28.2282, 112.9388], 长沙: [28.2282, 112.9388], 河南: [34.7466, 113.6253],
+    郑州: [34.7466, 113.6253], 安徽: [31.8206, 117.2272], 合肥: [31.8206, 117.2272],
+    天津: [39.0842, 117.2009], 宁波: [29.8683, 121.5440], 无锡: [31.4912, 120.3119],
+    常州: [31.8107, 119.9741], 南通: [31.9802, 120.8943], 东莞: [23.0207, 113.7518],
+    佛山: [23.0215, 113.1214], 珠海: [22.2707, 113.5767], 大连: [38.9140, 121.6147],
+    沈阳: [41.8057, 123.4315], 辽宁: [41.8057, 123.4315], 昆明: [24.8801, 102.8329],
+    云南: [24.8801, 102.8329], 海口: [20.0440, 110.1999], 三亚: [18.2528, 109.5119],
+    海南: [20.0440, 110.1999], 南宁: [22.8170, 108.3665], 广西: [22.8170, 108.3665],
+    南昌: [28.6829, 115.8582], 江西: [28.6829, 115.8582], 石家庄: [38.0428, 114.5149],
+    河北: [38.0428, 114.5149], 哈尔滨: [45.8038, 126.5350], 长春: [43.8171, 125.3235],
+    香港: [22.3193, 114.1694], 澳门: [22.1987, 113.5439], 台北: [25.0330, 121.5654],
+  };
+
+  function decodeWmoWeather(code, isDay = 1) {
+    if (code === 0) return isDay ? { kind: "sunny", text: "晴" } : { kind: "night", text: "晴夜" };
+    if (code === 1 || code === 2) return isDay ? { kind: "partly", text: "多云" } : { kind: "cloudy", text: "多云" };
+    if (code === 3) return { kind: "cloudy", text: "阴" };
+    if (code === 45 || code === 48) return { kind: "fog", text: "雾" };
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+      const label = code <= 57 ? "小雨" : code >= 80 ? "阵雨" : code >= 65 ? "大雨" : "雨";
+      return { kind: "rain", text: label };
+    }
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return { kind: "snow", text: "雪" };
+    if (code >= 95) return { kind: "thunder", text: "雷阵雨" };
+    return { kind: "partly", text: "微风" };
+  }
+
+  function renderWeatherSvg(kind) {
+    if (kind === "sunny") {
+      return `<svg class="w-svg w-sunny" viewBox="0 0 28 28" fill="none">
+        <g class="w-sun-rays" stroke="#f59e0b" stroke-width="2" stroke-linecap="round">
+          <line x1="14" y1="2.5" x2="14" y2="5.5"/><line x1="14" y1="22.5" x2="14" y2="25.5"/>
+          <line x1="2.5" y1="14" x2="5.5" y2="14"/><line x1="22.5" y1="14" x2="25.5" y2="14"/>
+          <line x1="5.9" y1="5.9" x2="8" y2="8"/><line x1="20" y1="20" x2="22.1" y2="22.1"/>
+          <line x1="22.1" y1="5.9" x2="20" y2="8"/><line x1="8" y1="20" x2="5.9" y2="22.1"/>
+        </g>
+        <circle class="w-sun-core" cx="14" cy="14" r="5.5" fill="url(#wSunGrad)"/>
+        <defs><radialGradient id="wSunGrad" cx="35%" cy="35%" r="70%"><stop offset="0%" stop-color="#fde047"/><stop offset="100%" stop-color="#f59e0b"/></radialGradient></defs>
+      </svg>`;
+    }
+    if (kind === "night") {
+      return `<svg class="w-svg w-night" viewBox="0 0 28 28" fill="none">
+        <path class="w-moon" d="M18.8 17.6A7.2 7.2 0 0 1 10.4 9.2a7.2 7.2 0 1 0 8.4 8.4Z" fill="#fbbf24"/>
+        <circle class="w-star s1" cx="19.5" cy="7.5" r="1.3" fill="#fde68a"/>
+        <circle class="w-star s2" cx="22.5" cy="11.5" r="1" fill="#fef08a"/>
+      </svg>`;
+    }
+    if (kind === "partly") {
+      return `<svg class="w-svg w-partly" viewBox="0 0 28 28" fill="none">
+        <circle class="w-sun-core" cx="17.5" cy="10" r="4.8" fill="#fbbf24"/>
+        <path class="w-cloud-front" d="M8.5 21.5h11a4 4 0 0 0 .5-7.95A5.5 5.5 0 0 0 9.4 12.2 4.2 4.2 0 0 0 8.5 21.5Z" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+      </svg>`;
+    }
+    if (kind === "rain") {
+      return `<svg class="w-svg w-rain" viewBox="0 0 28 28" fill="none">
+        <path class="w-cloud-front" d="M7.5 16.5h12.5a3.6 3.6 0 0 0 .4-7.16A5.2 5.2 0 0 0 10.2 8.2 3.8 3.8 0 0 0 7.5 16.5Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>
+        <g stroke="#0ea5e9" stroke-width="1.8" stroke-linecap="round">
+          <line class="w-drop d1" x1="10" y1="18.5" x2="8.8" y2="22.5"/>
+          <line class="w-drop d2" x1="14.5" y1="18.5" x2="13.3" y2="22.5"/>
+          <line class="w-drop d3" x1="19" y1="18.5" x2="17.8" y2="22.5"/>
+        </g>
+      </svg>`;
+    }
+    if (kind === "snow") {
+      return `<svg class="w-svg w-snow" viewBox="0 0 28 28" fill="none">
+        <path class="w-cloud-front" d="M7.5 16.5h12.5a3.6 3.6 0 0 0 .4-7.16A5.2 5.2 0 0 0 10.2 8.2 3.8 3.8 0 0 0 7.5 16.5Z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+        <circle class="w-flake f1" cx="10" cy="20.5" r="1.4" fill="#38bdf8"/>
+        <circle class="w-flake f2" cx="14.5" cy="22" r="1.4" fill="#0ea5e9"/>
+        <circle class="w-flake f3" cx="19" cy="20.5" r="1.4" fill="#38bdf8"/>
+      </svg>`;
+    }
+    if (kind === "thunder") {
+      return `<svg class="w-svg w-thunder" viewBox="0 0 28 28" fill="none">
+        <path class="w-cloud-front" d="M7.5 16h12.5a3.6 3.6 0 0 0 .4-7.16A5.2 5.2 0 0 0 10.2 7.7 3.8 3.8 0 0 0 7.5 16Z" fill="#94a3b8" stroke="#475569" stroke-width="1"/>
+        <polygon class="w-bolt" points="15,15.5 11.2,21 14,21 12.6,25.5 17.6,19.5 14.6,19.5" fill="#f59e0b"/>
+      </svg>`;
+    }
+    if (kind === "fog") {
+      return `<svg class="w-svg w-fog" viewBox="0 0 28 28" fill="none">
+        <g stroke="#64748b" stroke-width="2" stroke-linecap="round">
+          <line class="w-fog-l1" x1="5" y1="10" x2="21" y2="10"/>
+          <line class="w-fog-l2" x1="7" y1="15" x2="23" y2="15"/>
+          <line class="w-fog-l1" x1="5" y1="20" x2="19" y2="20"/>
+        </g>
+      </svg>`;
+    }
+    // cloudy (阴天：双层视差流动云朵)
+    return `<svg class="w-svg w-cloudy" viewBox="0 0 28 28" fill="none">
+      <path class="w-cloud-back" d="M11 15.5h9.5a3 3 0 0 0 .3-5.95A4.2 4.2 0 0 0 12.7 8.7 3.1 3.1 0 0 0 11 15.5Z" fill="#cbd5e1"/>
+      <path class="w-cloud-front" d="M6.8 20.5h12.8a3.8 3.8 0 0 0 .45-7.55A5.4 5.4 0 0 0 9.6 11.6 4 4 0 0 0 6.8 20.5Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.15"/>
+    </svg>`;
   }
 
   const _weatherCache = new Map();
-  async function fetchCityWeather(destination) {
+  async function fetchCityWeather(destination, forceRefresh = false) {
     const dest = String(destination || "").trim();
     if (!dest || typeof fetch === "undefined") return null;
     const cached = _weatherCache.get(dest);
-    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) return cached.data;
+    if (!forceRefresh && cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.data;
 
     try {
       const scene = resolveCityScene(dest);
       let lat = scene.lat;
       let lon = scene.lon;
+      if (lat == null || lon == null) {
+        for (const [k, pair] of Object.entries(EXTRA_COORDS)) {
+          if (dest.includes(k)) {
+            lat = pair[0];
+            lon = pair[1];
+            break;
+          }
+        }
+      }
       if (lat == null || lon == null) {
         const geoResp = await fetch(
           `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(dest)}&count=1&language=zh&format=json`
@@ -385,18 +479,27 @@
         lon = hit.longitude;
       }
       const wResp = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`
       );
       if (!wResp.ok) return null;
       const wJson = await wResp.json();
       const cur = wJson && wJson.current;
       if (!cur || typeof cur.temperature_2m !== "number") return null;
-      const w = decodeWmoWeather(cur.weather_code);
+      const w = decodeWmoWeather(cur.weather_code, cur.is_day);
+      const daily = wJson.daily || {};
+      const tMax = Array.isArray(daily.temperature_2m_max) ? Math.round(daily.temperature_2m_max[0]) : null;
+      const tMin = Array.isArray(daily.temperature_2m_min) ? Math.round(daily.temperature_2m_min[0]) : null;
       const data = {
         city: dest,
         temp: Math.round(cur.temperature_2m),
-        icon: w.icon,
+        feels: typeof cur.apparent_temperature === "number" ? Math.round(cur.apparent_temperature) : null,
+        humidity: typeof cur.relative_humidity_2m === "number" ? Math.round(cur.relative_humidity_2m) : null,
+        wind: typeof cur.wind_speed_10m === "number" ? Math.round(cur.wind_speed_10m) : null,
+        tMax,
+        tMin,
+        kind: w.kind,
         text: w.text,
+        svg: renderWeatherSvg(w.kind),
       };
       _weatherCache.set(dest, { ts: Date.now(), data });
       return data;
