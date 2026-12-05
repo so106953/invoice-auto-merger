@@ -36,6 +36,7 @@ body {
 .city-photo-bg {
   position: absolute;
   inset: 0;
+  z-index: 1;
   background-size: cover;
   background-position: center bottom;
   background-repeat: no-repeat;
@@ -45,18 +46,18 @@ body {
 }
 
 .city-photo-bg.visible {
-  opacity: 0.72;
+  opacity: 0.86;
 }
 
 /* 根据目的地实时天气自动微调背景画面的真实光线氛围 */
-body[data-weather="sunny"] .city-photo-bg.visible { opacity: 0.78; filter: saturate(1.06) brightness(1.03); }
-body[data-weather="partly"] .city-photo-bg.visible { opacity: 0.72; filter: saturate(1.0) brightness(1.01); }
-body[data-weather="cloudy"] .city-photo-bg.visible { opacity: 0.66; filter: saturate(0.84) brightness(0.98); }
-body[data-weather="rain"] .city-photo-bg.visible { opacity: 0.68; filter: saturate(0.82) contrast(1.04) brightness(0.95); }
-body[data-weather="thunder"] .city-photo-bg.visible { opacity: 0.7; filter: saturate(0.76) contrast(1.08) brightness(0.9); }
-body[data-weather="snow"] .city-photo-bg.visible { opacity: 0.74; filter: saturate(0.85) brightness(1.06); }
-body[data-weather="fog"] .city-photo-bg.visible { opacity: 0.56; filter: blur(1px) brightness(1.04); }
-body[data-weather="night"] .city-photo-bg.visible { opacity: 0.66; filter: hue-rotate(8deg) saturate(0.9) brightness(0.86); }
+body[data-weather="sunny"] .city-photo-bg.visible { opacity: 0.9; filter: saturate(1.06) brightness(1.03); }
+body[data-weather="partly"] .city-photo-bg.visible { opacity: 0.86; filter: saturate(1.0) brightness(1.01); }
+body[data-weather="cloudy"] .city-photo-bg.visible { opacity: 0.82; filter: saturate(0.84) brightness(0.98); }
+body[data-weather="rain"] .city-photo-bg.visible { opacity: 0.84; filter: saturate(0.82) contrast(1.04) brightness(0.95); }
+body[data-weather="thunder"] .city-photo-bg.visible { opacity: 0.84; filter: saturate(0.76) contrast(1.08) brightness(0.9); }
+body[data-weather="snow"] .city-photo-bg.visible { opacity: 0.88; filter: saturate(0.85) brightness(1.06); }
+body[data-weather="fog"] .city-photo-bg.visible { opacity: 0.72; filter: blur(1px) brightness(1.04); }
+body[data-weather="night"] .city-photo-bg.visible { opacity: 0.82; filter: hue-rotate(8deg) saturate(0.9) brightness(0.86); }
 
 /* 实时动态天气粒子画布（雨丝/雪花/柔光光束/云雾/星光） */
 .weather-fx-canvas {

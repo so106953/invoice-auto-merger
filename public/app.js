@@ -508,6 +508,10 @@
     };
     if (destination === _lastWeatherCity && !badge.classList.contains("hidden")) return;
     _lastWeatherCity = destination;
+    // 天气返回前先启动轻柔微风浮云动效，拿到真实天气后瞬间无缝切换
+    if (window.CitySkyline && window.CitySkyline.startWeatherCanvas) {
+      window.CitySkyline.startWeatherCanvas($("weather-fx-canvas"), "partly");
+    }
     if (window.CitySkyline.fetchCityWeather) {
       window.CitySkyline.fetchCityWeather(destination).then(renderWeatherBadge);
     }
