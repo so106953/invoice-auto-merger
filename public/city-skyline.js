@@ -585,86 +585,112 @@
     const W = () => window.innerWidth;
     const H = () => window.innerHeight;
 
-    // 按天气类型初始化高辨识度物理粒子（专为亮色水彩背景优化对比度与层次感）
+    // 真实自然大气物理粒子（仿 Apple Weather 质感：体积感积云、渐变雨丝+水花、柔焦阳光晕、景深飘雪、真实薄雾）
     const particles = [];
-    const breezes = [];
+    const splashes = [];
+
+    // 预生成蓬松自然云朵簇（多球叠合+顶部受光底部微影，彻底告别抽象椭圆与波浪线）
+    const makeCloudCluster = (startX, y, scale, alpha, speed) => {
+      const puffs = [
+        { dx: -48, dy: 8, r: 30 },
+        { dx: -20, dy: -6, r: 40 },
+        { dx: 18, dy: -10, r: 44 },
+        { dx: 52, dy: 4, r: 32 },
+        { dx: 0, dy: 12, r: 38 },
+      ];
+      return { x: startX, y, scale, alpha, vx: speed, puffs };
+    };
+
     if (kind === "rain" || kind === "thunder") {
-      const count = kind === "thunder" ? 115 : 88;
+      const count = kind === "thunder" ? 130 : 95;
       for (let i = 0; i < count; i++) {
         const depth = Math.random();
         particles.push({
-          x: Math.random() * W(),
+          x: Math.random() * (W() + 120),
           y: Math.random() * H(),
-          len: 18 + depth * 26,
-          vy: 10 + depth * 11,
-          vx: -2.2 - depth * 1.8,
-          alpha: 0.28 + depth * 0.36,
-          w: 1.1 + depth * 0.9,
+          len: 20 + depth * 32,
+          vy: 13 + depth * 14,
+          vx: -2.4 - depth * 1.8,
+          alpha: 0.18 + depth * 0.34,
+          w: 0.7 + depth * 0.9,
+          depth,
         });
+      }
+      // 顶部加 3 朵真实积雨云
+      for (let i = 0; i < 3; i++) {
+        splashes.push(makeCloudCluster(i * (W() * 0.45), 26 + i * 18, 1.3 + i * 0.25, 0.32, 0.2 + i * 0.08));
       }
     } else if (kind === "snow") {
-      for (let i = 0; i < 75; i++) {
+      for (let i = 0; i < 80; i++) {
         const depth = Math.random();
         particles.push({
           x: Math.random() * W(),
           y: Math.random() * H(),
-          r: 2 + depth * 3.8,
-          vy: 0.8 + depth * 1.6,
+          r: 1.5 + depth * 4.2,
+          vy: 0.65 + depth * 1.55,
           phase: Math.random() * Math.PI * 2,
-          amp: 0.5 + depth * 1.1,
-          alpha: 0.55 + depth * 0.4,
+          amp: 0.45 + depth * 0.95,
+          alpha: 0.4 + depth * 0.55,
+          depth,
         });
       }
-    } else if (kind === "partly" || kind === "cloudy" || kind === "fog") {
-      const count = kind === "fog" ? 8 : 7;
+    } else if (kind === "partly" || kind === "cloudy") {
+      const count = kind === "cloudy" ? 6 : 4;
       for (let i = 0; i < count; i++) {
-        particles.push({
-          x: Math.random() * (W() + 300) - 150,
-          y: kind === "fog" ? H() * (0.35 + Math.random() * 0.52) : H() * (0.04 + Math.random() * 0.38),
-          rx: 120 + Math.random() * 150,
-          ry: kind === "fog" ? 54 + Math.random() * 44 : 34 + Math.random() * 30,
-          vx: (kind === "fog" ? 0.45 : 0.42) + Math.random() * 0.45,
-          alpha: kind === "cloudy" ? 0.34 + Math.random() * 0.16 : kind === "fog" ? 0.38 + Math.random() * 0.18 : 0.28 + Math.random() * 0.14,
-        });
+        particles.push(
+          makeCloudCluster(
+            (i / count) * (W() + 260) - 100,
+            24 + (i % 3) * 48 + Math.random() * 20,
+            0.95 + Math.random() * 0.75,
+            kind === "cloudy" ? 0.52 + Math.random() * 0.2 : 0.42 + Math.random() * 0.18,
+            0.22 + Math.random() * 0.28
+          )
+        );
       }
-      // 轻柔流动微风丝带，让多云/阴天画面肉眼可见地“活”起来
-      for (let i = 0; i < 5; i++) {
-        breezes.push({
-          x: Math.random() * W(),
-          y: H() * (0.12 + Math.random() * 0.72),
-          len: 70 + Math.random() * 110,
-          vx: 1.2 + Math.random() * 1.1,
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.16 + Math.random() * 0.16,
-        });
-      }
-    } else if (kind === "sunny") {
-      for (let i = 0; i < 36; i++) {
+    } else if (kind === "fog") {
+      for (let i = 0; i < 6; i++) {
         particles.push({
-          x: Math.random() * W(),
-          y: Math.random() * H() * 0.85,
-          r: 2 + Math.random() * 3.4,
-          vx: 0.25 + Math.random() * 0.35,
-          vy: -0.18 - Math.random() * 0.22,
-          phase: Math.random() * Math.PI * 2,
+          x: Math.random() * (W() + 400) - 200,
+          y: H() * (0.32 + i * 0.11),
+          rx: 220 + Math.random() * 180,
+          ry: 55 + Math.random() * 45,
+          vx: (i % 2 === 0 ? 1 : -1) * (0.2 + Math.random() * 0.25),
+          alpha: 0.22 + Math.random() * 0.14,
         });
       }
     } else if (kind === "night") {
-      for (let i = 0; i < 48; i++) {
+      for (let i = 0; i < 55; i++) {
         particles.push({
           x: Math.random() * W(),
-          y: Math.random() * H() * 0.62,
-          r: 1.1 + Math.random() * 1.9,
+          y: Math.random() * H() * 0.52,
+          r: 0.6 + Math.random() * 1.4,
           phase: Math.random() * Math.PI * 2,
-          speed: 0.03 + Math.random() * 0.04,
+          speed: 0.02 + Math.random() * 0.035,
         });
       }
     }
 
+    const drawVolumetricCloud = (c, shadowRgb) => {
+      for (const pf of c.puffs) {
+        const cx = c.x + pf.dx * c.scale;
+        const cy = c.y + pf.dy * c.scale;
+        const rad = pf.r * c.scale;
+        const g = ctx.createRadialGradient(cx - rad * 0.15, cy - rad * 0.25, rad * 0.1, cx, cy + rad * 0.1, rad);
+        g.addColorStop(0, `rgba(255, 255, 255, ${c.alpha})`);
+        g.addColorStop(0.62, `rgba(${shadowRgb}, ${c.alpha * 0.62})`);
+        g.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
     let t = 0;
     let flashAlpha = 0;
-    let nextFlashAt = 140 + Math.random() * 200;
+    let nextFlashAt = 150 + Math.random() * 220;
     let meteor = null;
+    const ripples = [];
 
     const tick = () => {
       _wxRaf = requestAnimationFrame(tick);
@@ -675,115 +701,143 @@
       ctx.clearRect(0, 0, w, h);
 
       if (kind === "sunny") {
-        // 右上角温暖金色柔光 + 动态斜射光柱
-        const pulse = 0.5 + 0.5 * Math.sin(t * 0.025);
-        const grad = ctx.createRadialGradient(w * 0.9, h * 0.04, 8, w * 0.9, h * 0.04, w * 0.82);
-        grad.addColorStop(0, `rgba(255, 224, 115, ${0.42 + pulse * 0.14})`);
-        grad.addColorStop(0.4, `rgba(255, 238, 173, ${0.16 + pulse * 0.06})`);
-        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = grad;
+        // 真实柔和自然晨光晕 + 镜头微光环（无抽象三角块和黄点）
+        const breath = 0.5 + 0.5 * Math.sin(t * 0.018);
+        const sx = w * 0.86 + Math.sin(t * 0.008) * 14;
+        const sy = h * 0.05;
+        const sunGrad = ctx.createRadialGradient(sx, sy, 4, sx, sy, w * 0.72);
+        sunGrad.addColorStop(0, `rgba(255, 248, 214, ${0.58 + breath * 0.12})`);
+        sunGrad.addColorStop(0.22, `rgba(255, 232, 160, ${0.28 + breath * 0.07})`);
+        sunGrad.addColorStop(0.55, `rgba(255, 244, 210, ${0.09 + breath * 0.03})`);
+        sunGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = sunGrad;
         ctx.fillRect(0, 0, w, h);
 
-        // 3 道缓慢摆动的斜射暖阳光束
-        ctx.save();
-        ctx.translate(w * 0.92, -20);
-        for (let b = 0; b < 3; b++) {
-          const ang = 0.55 + b * 0.24 + Math.sin(t * 0.012 + b) * 0.04;
-          ctx.save();
-          ctx.rotate(ang);
-          const bg = ctx.createLinearGradient(0, 0, 0, h * 0.85);
-          bg.addColorStop(0, `rgba(255, 215, 95, ${0.14 + pulse * 0.05})`);
-          bg.addColorStop(1, "rgba(255, 230, 150, 0)");
-          ctx.fillStyle = bg;
+        // 2 枚极柔和的自然光学散景光斑（沿太阳对角线缓缓微动）
+        const flares = [
+          { f: 0.34, r: 34, a: 0.11 + breath * 0.04 },
+          { f: 0.58, r: 20, a: 0.08 + breath * 0.03 },
+        ];
+        for (const fl of flares) {
+          const fx = sx - (w * 0.65) * fl.f;
+          const fy = sy + (h * 0.42) * fl.f;
+          const fg = ctx.createRadialGradient(fx, fy, 1, fx, fy, fl.r);
+          fg.addColorStop(0, `rgba(255, 240, 185, ${fl.a})`);
+          fg.addColorStop(0.7, `rgba(255, 224, 140, ${fl.a * 0.4})`);
+          fg.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = fg;
           ctx.beginPath();
-          ctx.moveTo(-18, 0);
-          ctx.lineTo(18, 0);
-          ctx.lineTo(72, h * 0.85);
-          ctx.lineTo(-72, h * 0.85);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-        ctx.restore();
-
-        // 漂浮闪烁的暖金微光粒子
-        for (const p of particles) {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.phase += 0.045;
-          if (p.x > w + 12) p.x = -12;
-          if (p.y < -12) p.y = h * 0.85;
-          const a = 0.3 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase));
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(245, 158, 11, ${a * 0.65})`;
+          ctx.arc(fx, fy, fl.r, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (kind === "night") {
-        // 柔和星芒闪烁 + 偶尔划过流星
+        // 柔和星夜月晕 + 真实闪烁微星 + 偶发流星
+        const mg = ctx.createRadialGradient(w * 0.84, h * 0.08, 4, w * 0.84, h * 0.08, 120);
+        mg.addColorStop(0, "rgba(254, 249, 195, 0.34)");
+        mg.addColorStop(0.45, "rgba(191, 219, 254, 0.12)");
+        mg.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = mg;
+        ctx.fillRect(0, 0, w, h * 0.45);
+
         for (const p of particles) {
           p.phase += p.speed;
-          const a = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(p.phase));
+          const a = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase));
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(250, 204, 21, ${a})`;
+          ctx.fillStyle = `rgba(255, 251, 235, ${a})`;
           ctx.fill();
         }
-        if (!meteor && t % 240 === 90) {
-          meteor = { x: w * (0.3 + Math.random() * 0.6), y: h * 0.08, vx: -6.5, vy: 3.2, life: 36 };
+        if (!meteor && t % 260 === 100) {
+          meteor = { x: w * (0.35 + Math.random() * 0.55), y: h * 0.06, vx: -7.5, vy: 3.4, life: 32 };
         }
         if (meteor) {
-          ctx.strokeStyle = `rgba(254, 240, 138, ${meteor.life / 36})`;
-          ctx.lineWidth = 1.8;
+          const mg2 = ctx.createLinearGradient(meteor.x, meteor.y, meteor.x - meteor.vx * 6, meteor.y - meteor.vy * 6);
+          mg2.addColorStop(0, `rgba(255, 255, 255, ${meteor.life / 32})`);
+          mg2.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.strokeStyle = mg2;
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(meteor.x, meteor.y);
-          ctx.lineTo(meteor.x - meteor.vx * 5, meteor.y - meteor.vy * 5);
+          ctx.lineTo(meteor.x - meteor.vx * 6, meteor.y - meteor.vy * 6);
           ctx.stroke();
           meteor.x += meteor.vx;
           meteor.y += meteor.vy;
           meteor.life -= 1;
           if (meteor.life <= 0) meteor = null;
         }
-      } else if (kind === "partly" || kind === "cloudy" || kind === "fog") {
-        const cloudTint = kind === "cloudy" ? "148, 163, 184" : kind === "fog" ? "203, 213, 225" : "125, 211, 252";
+      } else if (kind === "partly" || kind === "cloudy") {
+        // 多云带一点柔和天光，阴天云底偏淡灰蓝，自然飘过城市上空
+        if (kind === "partly") {
+          const sg = ctx.createRadialGradient(w * 0.85, h * 0.06, 6, w * 0.85, h * 0.06, w * 0.55);
+          sg.addColorStop(0, "rgba(255, 243, 196, 0.28)");
+          sg.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = sg;
+          ctx.fillRect(0, 0, w, h * 0.55);
+        }
+        const shadowRgb = kind === "cloudy" ? "186, 200, 218" : "215, 232, 247";
         for (const c of particles) {
           c.x += c.vx;
-          if (c.x - c.rx > w + 60) c.x = -c.rx - 40;
-          const grad = ctx.createRadialGradient(c.x, c.y, c.ry * 0.1, c.x, c.y, c.rx);
-          grad.addColorStop(0, `rgba(${cloudTint}, ${c.alpha * 0.75})`);
-          grad.addColorStop(0.55, `rgba(255, 255, 255, ${c.alpha * 0.65})`);
-          grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-          ctx.fillStyle = grad;
+          if (c.x - 120 * c.scale > w + 40) c.x = -120 * c.scale;
+          drawVolumetricCloud(c, shadowRgb);
+        }
+      } else if (kind === "fog") {
+        for (const f of particles) {
+          f.x += f.vx;
+          if (f.x - f.rx > w + 80) f.x = -f.rx - 40;
+          if (f.x + f.rx < -80) f.x = w + f.rx + 40;
+          const fg = ctx.createRadialGradient(f.x, f.y, f.ry * 0.1, f.x, f.y, f.rx);
+          fg.addColorStop(0, `rgba(248, 250, 252, ${f.alpha})`);
+          fg.addColorStop(0.65, `rgba(226, 232, 240, ${f.alpha * 0.5})`);
+          fg.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = fg;
           ctx.beginPath();
-          ctx.ellipse(c.x, c.y, c.rx, c.ry, 0, 0, Math.PI * 2);
+          ctx.ellipse(f.x, f.y, f.rx, f.ry, 0, 0, Math.PI * 2);
           ctx.fill();
         }
-        // 灵动微风丝带
-        ctx.lineCap = "round";
-        for (const b of breezes) {
-          b.x += b.vx;
-          b.phase += 0.04;
-          if (b.x - b.len > w + 30) { b.x = -30; b.y = H() * (0.12 + Math.random() * 0.72); }
-          ctx.strokeStyle = `rgba(14, 165, 233, ${b.alpha})`;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(b.x - b.len, b.y + Math.sin(b.phase) * 5);
-          ctx.quadraticCurveTo(b.x - b.len * 0.5, b.y - Math.sin(b.phase) * 7, b.x, b.y + Math.cos(b.phase) * 4);
-          ctx.stroke();
-        }
       } else if (kind === "rain" || kind === "thunder") {
+        // 顶部漂浮真实雨云
+        for (const c of splashes) {
+          c.x += c.vx;
+          if (c.x - 130 * c.scale > w + 40) c.x = -130 * c.scale;
+          drawVolumetricCloud(c, "164, 184, 206");
+        }
+        // 真实渐变细密雨丝（尾透明→头微亮，更有真实雨幕层次）
         ctx.lineCap = "round";
         for (const d of particles) {
           d.x += d.vx;
           d.y += d.vy;
-          if (d.y > h + 20) { d.y = -20; d.x = Math.random() * (w + 90); }
-          if (d.x < -30) d.x = w + 20;
-          ctx.strokeStyle = `rgba(2, 132, 199, ${d.alpha})`;
+          if (d.y > h - 18) {
+            if (d.depth > 0.65 && ripples.length < 18) {
+              ripples.push({ x: d.x, y: h - 14 - Math.random() * 28, r: 1, maxR: 8 + Math.random() * 7, a: 0.35 });
+            }
+            d.y = -24;
+            d.x = Math.random() * (w + 120);
+          }
+          if (d.x < -30) d.x = w + 30;
+          const x2 = d.x + d.vx * 1.9;
+          const y2 = d.y + d.len;
+          const rg = ctx.createLinearGradient(d.x, d.y, x2, y2);
+          rg.addColorStop(0, "rgba(186, 230, 253, 0)");
+          rg.addColorStop(0.75, `rgba(56, 152, 206, ${d.alpha * 0.75})`);
+          rg.addColorStop(1, `rgba(14, 116, 144, ${d.alpha})`);
+          ctx.strokeStyle = rg;
           ctx.lineWidth = d.w;
           ctx.beginPath();
           ctx.moveTo(d.x, d.y);
-          ctx.lineTo(d.x + d.vx * 2.5, d.y + d.len);
+          ctx.lineTo(x2, y2);
           ctx.stroke();
+        }
+        // 底部雨滴溅起微涟漪
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          rp.r += 0.45;
+          rp.a *= 0.9;
+          ctx.strokeStyle = `rgba(14, 116, 144, ${rp.a})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.35, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (rp.r >= rp.maxR || rp.a < 0.02) ripples.splice(i, 1);
         }
         if (kind === "thunder") {
           if (t >= nextFlashAt) {
@@ -793,22 +847,24 @@
           if (flashAlpha > 0.01) {
             ctx.fillStyle = `rgba(224, 242, 254, ${flashAlpha})`;
             ctx.fillRect(0, 0, w, h);
-            flashAlpha *= 0.85;
+            flashAlpha *= 0.84;
           }
         }
       } else if (kind === "snow") {
+        // 柔焦景深雪花
         for (const s of particles) {
-          s.phase += 0.03;
+          s.phase += 0.024;
           s.y += s.vy;
           s.x += Math.sin(s.phase) * s.amp;
-          if (s.y > h + 10) { s.y = -10; s.x = Math.random() * w; }
+          if (s.y > h + 12) { s.y = -12; s.x = Math.random() * w; }
+          const sg = ctx.createRadialGradient(s.x, s.y, 0.2, s.x, s.y, s.r);
+          sg.addColorStop(0, `rgba(255, 255, 255, ${s.alpha})`);
+          sg.addColorStop(0.65, `rgba(224, 242, 254, ${s.alpha * 0.7})`);
+          sg.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = sg;
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(255, 255, 255, ${s.alpha})`;
           ctx.fill();
-          ctx.strokeStyle = `rgba(56, 189, 248, ${s.alpha * 0.55})`;
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
         }
       }
     };
