@@ -444,29 +444,8 @@
     const key = `${scene.id}|${scene.landmark}`;
     if (key !== _lastCitySceneKey) {
       _lastCitySceneKey = key;
-      const photoBg = $("city-photo-bg");
-      const layer = $("city-skyline-layer");
-      if (photoBg && scene.bgImage) {
-        photoBg.style.backgroundImage = `url("${scene.bgImage}")`;
-        photoBg.classList.add("visible");
-        if (layer) layer.style.opacity = "0";
-      } else {
-        if (photoBg) {
-          photoBg.classList.remove("visible");
-          photoBg.style.backgroundImage = "";
-        }
-        if (layer) {
-          layer.style.opacity = "0";
-          setTimeout(() => {
-            layer.innerHTML = scene.svg;
-            layer.style.opacity = "";
-          }, 120);
-        }
-      }
-      const bgLabel = $("city-bg-label");
-      if (bgLabel) bgLabel.textContent = destination ? `${scene.en} · ${scene.landmark}` : "";
       const eyebrow = $("hero-eyebrow");
-      if (eyebrow) eyebrow.textContent = `${scene.en} · ${scene.landmark}`;
+      if (eyebrow) eyebrow.textContent = destination ? `${scene.en} · ${scene.landmark}` : "BUSINESS TRIP · 商旅行程";
     }
 
     // 异步拉取目的地真实天气（带动效 SVG + 今日高低温 + 点击查看体感/湿度/风速并刷新）
@@ -550,7 +529,7 @@
 
     const rangeInfo = computeTripDateRange(activeTrip);
     const rangeEl = $("hero-date-range");
-    if (rangeEl) rangeEl.textContent = `📅 ${rangeInfo.label}`;
+    if (rangeEl) rangeEl.textContent = rangeInfo.label;
 
     const enabledEmails = getEnabledEmailAccounts();
     const pollMin = cachedEmailCfg ? Number(cachedEmailCfg.poll_min ?? 5) : 5;
@@ -558,7 +537,7 @@
       ? ` · 自动扫邮(${enabledEmails.length}个邮箱)：每${pollMin}分钟`
       : "";
     $("hero-meta").textContent = `${
-      activeTrip.status === "active" ? "🟢 进行中" : "⏳ 到达出发日自动激活"
+      activeTrip.status === "active" ? "进行中" : "到达出发日自动激活"
     }${pollTip}${activeTrip.last_sync_time ? ` · 上次同步 ${activeTrip.last_sync_time}` : ""}`;
 
     const files = activeTrip.files || [];
@@ -568,11 +547,14 @@
     const strip = $("summary-strip");
     if (files.length > 0) {
       const parts = Object.values(sum.by_category).map(
-        (c) => `${c.icon}${c.label} ${c.count}张${c.amount > 0 ? ` ¥${c.amount.toFixed(2)}` : ""}`
+        (c) => `${c.label} ${c.count}张${c.amount > 0 ? ` ¥${c.amount.toFixed(2)}` : ""}`
       );
       strip.innerHTML = `
-        <div class="summary-total">💰 预计报销总额：¥${sum.reimbursable_amount.toFixed(2)} <span style="font-size:11px;font-weight:400;color:#64748b;">(水单/行程单不重复计入)</span></div>
-        <div style="margin-top:4px;color:#334155;">${parts.join(" · ")}</div>
+        <div class="summary-top-row">
+          <span class="summary-label">预计报销总额（水单/行程单不重复计入）</span>
+          <span class="summary-total">¥ ${sum.reimbursable_amount.toFixed(2)}</span>
+        </div>
+        <div class="summary-breakdown">${parts.join(" · ")}</div>
       `;
       strip.classList.remove("hidden");
     } else {
