@@ -381,7 +381,11 @@
     ["btn-resort","btn-merge-export","btn-preview-merged"].some(id => $(id).disabled);
 
   function sortCurrent() {
-    if (!activeTrip.manual_order_locked) activeTrip.files = W.sort(activeTrip.files, activeTrip.rule);
+    if (activeTrip.rule || activeTrip.manual_order_locked) {
+      // 仍计算行程跨度，但不改变手动或模板顺序。
+      E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
+    }
+    if (!activeTrip.manual_order_locked) activeTrip.files = W.sort(activeTrip.files, activeTrip.rule, activeTrip.destination);
   }
   function rememberOrder() {
     undo = { ids: activeTrip.files.map(f => f.id), rule: activeTrip.rule, manual: activeTrip.manual_order_locked };
@@ -392,6 +396,7 @@
     activeTrip.files = undo.ids.map(id=>map.get(id)).filter(Boolean);
     activeTrip.rule = undo.rule;
     activeTrip.manual_order_locked = undo.manual;
+    if (!activeTrip.manual_order_locked && !activeTrip.rule) E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
     undo = null;
     invalidateMerged();
     await persistState();
@@ -418,6 +423,7 @@
       const all = [activeTrip,...parked].filter(Boolean);
       activeTrip = all.find(t=>t.id===id) || null;
       parked = all.filter(t=>t!==activeTrip);
+      if (activeTrip) sortCurrent();
       await persistState();
       undo = null;
       invalidateMerged();
@@ -453,10 +459,15 @@
   const dialog = $("sort-dialog");
   let draft, choices;
   document.querySelectorAll("dialog .close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+  function routeCaption(inv) {
+    const description=[inv.traj_date,inv.traj_time,inv.traj_place,inv.traj_reason].filter(Boolean).join(" · ");
+    return description ? `<small class="route-caption">${esc(description)}</small>` : "";
+  }
+
   function previewOrder() {
-    const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft);
+    const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}<small>${esc(f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small></li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
     ).join("") || "导入发票后可在这里预览。";
   }
 
@@ -506,7 +517,7 @@
     $("remove-rule").hidden=!templates.some(r=>r.id===draft.id);
     $("copy-rule").hidden=custom && !draft.id;
     $("rule-tip").textContent=draft.mode==="route"
-      ? "新行程默认按轨迹排序。交通与住宿按行程衔接，附单紧跟主票，油票置底。"
+      ? "优先按实际出行、入住时间和往返方向排列，缺少行程信息时参考票面日期。附单紧跟主票，油票置底。"
       : custom ? "拖动左侧手柄或点箭头调整类别。保存后可复用，应用仅影响当前行程。" : "按模板排列全部票据。可复制模板后调整顺序。";
     $("rule-name").setCustomValidity("");
     $("learn-rule").hidden=custom || !activeTrip.files.length;
@@ -530,6 +541,7 @@
     editRule(choices[select.selectedIndex],select.selectedIndex>=W.builtins.length);
     if(!dialog.open) dialog.showModal();
   }
+  $("route-overview").onclick=()=>openRules(null);
   $("open-sort").onclick=$("current-sort").onclick=()=>openRules();
   $("copy-rule").onclick=()=>{
     $("rule-select").value="new";
@@ -693,6 +705,12 @@
     return `${parseInt(m, 10)}月${parseInt(d, 10)}日`;
   }
 
+  function tripDates(inv) {
+    const dates=[inv.traj_date || inv.date];
+    if (!inv.date_manual) dates.push(inv.checkout_date,inv.travel_end);
+    return dates.filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d));
+  }
+
   function computeTripDateRange(trip) {
     const dates = [];
     if (trip.start_date) dates.push(trip.start_date);
@@ -700,8 +718,7 @@
     for (const f of trip.files || []) {
       const inv = f.invoice || {};
       if (inv.category === "fuel") continue;
-      if (inv.checkin_date && /^\d{4}-\d{2}-\d{2}$/.test(inv.checkin_date)) dates.push(inv.checkin_date);
-      if (inv.date && /^\d{4}-\d{2}-\d{2}$/.test(inv.date)) dates.push(inv.date);
+      dates.push(...tripDates(inv));
     }
     dates.sort();
     if (!dates.length) return { label: "待定日期", short: "待定日期" };
@@ -841,6 +858,12 @@
     }${pollTip}${activeTrip.last_sync_time ? ` · 上次同步 ${activeTrip.last_sync_time}` : ""}`;
 
     const files = activeTrip.files || [];
+    const route = !activeTrip.rule && !activeTrip.manual_order_locked;
+    const review=files.filter(f=>f.invoice?.route_review);
+    $("route-overview").hidden=!route || !files.length;
+    $("route-overview").textContent=review.length
+      ? `查看行程轨迹 · ${review.length} 张待核对 ›`
+      : `查看行程轨迹 · ${files.length} 张票据 ›`;
     const hints = duplicateHints();
     $("duplicates").classList.toggle("hidden", !hints.size);
     $("duplicates").textContent = hints.size+" 张可能重复报销，请展开核对票号";
@@ -863,7 +886,7 @@
     const matches = files.map(f => {
       const inv = f.invoice || {};
       if (category) return (inv.category || "other") === category;
-      return [f.name, inv.number, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
+      return [f.name, inv.number, inv.issue_date, inv.travel_date, inv.city, inv.origin, inv.arrival, route && inv.traj_date, route && inv.traj_place, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
         .some(value => String(value ?? "").toLowerCase().includes(query));
     });
     listEl.replaceChildren();
@@ -897,7 +920,6 @@
     files.forEach((f, idx) => {
       if (!matches[idx]) return;
       const inv = f.invoice || { category: "other", date: "", time: "", amount: null };
-      const route = !activeTrip.rule && !activeTrip.manual_order_locked;
       const gKey = route && inv.category === "fuel" ? "__FUEL__" : (route && inv.traj_date) || inv.date || "__NODATE__";
       if (gKey !== lastGroup) {
         lastGroup = gKey;
@@ -932,7 +954,10 @@
           ${archTag}
         </div>
         <div class="inv-name">${esc(f.name)}</div>
-        ${!inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
+        ${route?routeCaption(inv):""}
+        ${route && inv.route_review ? `<div class="date-note">${esc(inv.route_review)}</div>` : ""}
+        ${route && inv.date_manual ? '<button class="auto-date">恢复自动日期</button>' : ""}
+        ${!route && !inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
         ${hints.has(f.id) ? `<div class="date-note">${esc(hints.get(f.id))}</div>` : ""}
         <details class="number-edit"><summary>${inv.number ? "票号 "+esc(inv.number) : "补录发票号码"}</summary>
           <input type="text" aria-label="发票号码" maxlength="32" value="${esc(inv.number)}"></details>
@@ -972,7 +997,18 @@
         await persistState();
         renderTrip();
       });
+      const autoDate=card.querySelector(".auto-date");
+      if (autoDate) autoDate.onclick=async()=>{
+        inv.date=inv.original_date ?? inv.issue_date ?? inv.date;
+        delete inv.date_manual;
+        delete inv.original_date;
+        sortCurrent();
+        invalidateMerged();
+        await persistState();
+        renderTrip();
+      };
       card.querySelector(".date-edit").addEventListener("change", async (e) => {
+        if (!inv.date_manual) inv.original_date=inv.date;
         files[idx].invoice.date = e.target.value.trim();
         files[idx].invoice.date_manual = true;
         sortCurrent();
@@ -1016,10 +1052,12 @@
         if (!confirm(`确定删除「${f.name}」？删除后需重新导入。`)) return;
         undo = null;
         const removed = files.splice(idx, 1)[0];
+        sortCurrent();
         try {
           await persistState();
         } catch {
           files.splice(idx, 0, removed);
+          sortCurrent();
           toast("删除未保存，请检查可用空间");
           return;
         }
@@ -1224,7 +1262,7 @@
   function resolveArchiveDateRange(a) {
     let s = a.start_date || "";
     let e = a.end_date || "";
-    if (!e || e === s) {
+    if (!a.route_span && (!e || e === s)) {
       // 兼容旧版已封存记录：直接从封存的报销明细 CSV 解析全部发票的最早与最晚日期
       const csv = String(a.csv_text || "");
       const lines = csv.split(/\r?\n/).slice(1);
@@ -1268,7 +1306,7 @@
       const csvDlName = `${dr.fileTag}_${a.destination}出差_报销明细.csv`;
       div.innerHTML = `
         <div style="font-weight:800;font-size:14.5px;">${esc(a.destination)}出差（已封存）</div>
-        <div class="hero-date-range" style="margin-top:6px;">发票日期：${esc(dr.zh)}（${esc(dr.ymd)}）</div>
+        <div class="hero-date-range" style="margin-top:6px;">行程日期：${esc(dr.zh)}（${esc(dr.ymd)}）</div>
         <div style="font-size:12px;color:var(--muted);margin-top:6px;">
           封存于 ${esc(a.ended_at)} · ${a.file_count} 张发票 · ${a.total_pages} 页 · 报销总额 ¥${(a.reimbursable_amount || 0).toFixed(2)}
         </div>
@@ -1368,6 +1406,17 @@
       .join(" ");
   }
 
+  function refreshEvidence(inv, fresh) {
+    for (const key of ["issue_date","travel_date","travel_time","travel_end","city","origin","arrival","order_ref","checkin_date","checkout_date","hotel_key","route_version"]) {
+      if (fresh[key]) inv[key]=fresh[key];
+    }
+    if (!inv.date_manual && (fresh.issue_date || fresh.travel_date)) {
+      inv.date=fresh.date;
+      inv.date_source=fresh.date_source;
+    }
+    if (fresh.travel_time) inv.time=fresh.travel_time;
+  }
+
   async function addPdfBuffers(entries, source = "manual") {
     if (!activeTrip) {
       toast("请先输入如“今天去上海出差”开启行程");
@@ -1410,12 +1459,13 @@
             const buf = (await getFileBuffer(existing)) || item.buffer;
             extracted = await E.extractPdfTextInBrowser(buf);
           } catch (_) {}
-          const fresh = E.analyzeInvoiceMeta(extracted.text, existing.name, mergedCtx);
+          const fresh = E.analyzeInvoiceMeta(extracted.text, existing.name, mergedCtx, activeTrip.destination);
+          if (existing.invoice) refreshEvidence(existing.invoice,fresh);
           if (!existing.invoice) existing.invoice = fresh;
           else {
             if (!existing.invoice.date && fresh.date) existing.invoice.date = fresh.date;
             if (!existing.invoice.time && fresh.time) existing.invoice.time = fresh.time;
-            if (existing.invoice.category === "other" && fresh.category !== "other") {
+            if (!existing.invoice.category_manual && existing.invoice.category === "other" && fresh.category !== "other") {
               existing.invoice.category = fresh.category;
               existing.invoice.category_label = fresh.category_label;
               existing.invoice.category_icon = fresh.category_icon;
@@ -1433,7 +1483,7 @@
       } catch (_) {}
 
       await saveBlobData(blobKey, item.buffer);
-      const invMeta = E.analyzeInvoiceMeta(extracted.text, item.name, extraCtx);
+      const invMeta = E.analyzeInvoiceMeta(extracted.text, item.name, extraCtx, activeTrip.destination);
       invMeta.number=W.number(extracted.text,item.name);
       const rec = {
         id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1487,8 +1537,7 @@
       for (const f of files || []) {
         const inv = f.invoice || {};
         if (!includeFuel && inv.category === "fuel") continue;
-        if (inv.checkin_date && /^\d{4}-\d{2}-\d{2}$/.test(inv.checkin_date)) ds.push(inv.checkin_date);
-        if (inv.date && /^\d{4}-\d{2}-\d{2}$/.test(inv.date)) ds.push(inv.date);
+        ds.push(...tripDates(inv));
       }
       return ds.sort();
     };
@@ -1550,6 +1599,7 @@
       start_date: span.startDate,
       end_date: span.endDate,
       date_range: span.displayRange,
+      route_span: true,
       ended_at: new Date().toLocaleString("zh-CN"),
       file_count: files.length,
       total_pages: totalPages,
@@ -1684,16 +1734,17 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
+        const needRecheck = !f.invoice || f.invoice.route_version !== 38 || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf, { onStatus: (msg) => toast(msg) });
-              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
+              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "", activeTrip.destination);
+              if (f.invoice) refreshEvidence(f.invoice,fresh);
               if (!f.invoice) f.invoice = fresh;
               else {
-                if (!f.invoice.category_manual && fresh.category) {
+                if (!f.invoice.category_manual && fresh.category && fresh.category !== "other") {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
@@ -1713,7 +1764,7 @@
         }
       }
       activeTrip.rule=null;
-      activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+      activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
       activeTrip.manual_order_locked = false;
       invalidateMerged();
       await persistState();
@@ -2267,24 +2318,29 @@
     renderTrip();
     renderArchive();
 
-    // 版本升级后自动修复已有行程中未识别/误分类的发票，并确保油票严格置底
-    if (activeTrip && activeTrip.files && activeTrip.files.length) {
+    // 旧版记录仅在解析器就绪后补全一次轨迹字段。
+    if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
+        const needRecheck = f.invoice?.route_version !== 38 || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false });
-              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
+              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "", activeTrip.destination);
+              if (f.invoice) {
+                const prior=JSON.stringify(f.invoice);
+                refreshEvidence(f.invoice,fresh);
+                if (JSON.stringify(f.invoice)!==prior) autoFixed++;
+              }
               if (f.invoice && f.invoice.number === undefined) {
                 f.invoice.number=W.number(extracted.text,f.name);
                 autoFixed++;
               }
-              if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
+              if (!f.invoice) { f.invoice = {...fresh,number:W.number(extracted.text,f.name)}; autoFixed += 1; }
               else {
-                if (!f.invoice.category_manual && fresh.category && fresh.category !== f.invoice.category) {
+                if (!f.invoice.category_manual && fresh.category && fresh.category !== "other" && fresh.category !== f.invoice.category) {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
@@ -2319,5 +2375,10 @@
     }
   }
 
-  init().finally(()=>{ initializing=false; });
+  // PDF.js 使用 defer 加载。旧记录迁移不能在解析器就绪前用空文本覆盖票种。
+  function startApp() {
+    init().finally(()=>{ initializing=false; });
+  }
+  if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", startApp, {once:true});
+  else startApp();
 })();

@@ -11,8 +11,8 @@
     { name:"金额从高到低", mode:"amount", order:categories }
   ];
 
-  function sort(files, rule) {
-    if (!rule || rule.mode === "route") return E.sortInvoicesByItinerary(files);
+  function sort(files, rule, destination) {
+    if (!rule || rule.mode === "route") return E.sortInvoicesByItinerary(files, destination);
     const rank = k => rule.order.indexOf(k || "other");
     return [...files].sort((a,b) => {
       const x = a.invoice || {}, y = b.invoice || {};

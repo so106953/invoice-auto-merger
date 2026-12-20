@@ -1324,3 +1324,15 @@ dialog .btn { width:100%; font-size:15px; min-height:46px; }
 #btn-toggle-pass,.prev-btn { width:auto; min-width:48px; padding-inline:8px; font-size:13px; }
 #view-email .btn { line-height:1.4; }
 #view-email .btn-sm { font-size:13px; }
+
+#route-overview, .auto-date {
+  color:var(--pine); background:#e6efe5; border:0; border-radius:9px;
+  font-size:14px; font-weight:600; text-align:left; padding:11px 12px;
+}
+#route-overview { width:100%; margin-bottom:10px; }
+.auto-date { font-size:12px; padding:6px 8px; }
+.route-caption, #order-preview .route-caption {
+  display:block; font-size:13px; line-height:1.6; color:var(--pine);
+  border-left:3px solid var(--accent); padding-left:8px; margin:6px 0; overflow-wrap:anywhere;
+}
+#order-preview .date-note { color:#98520a; }

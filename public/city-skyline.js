@@ -873,5 +873,5 @@
     tick();
   }
 
-  globalScope.CitySkyline = { resolveCityScene, fetchCityWeather, startWeatherCanvas };
+  globalScope.CitySkyline = { cityNames:Object.keys(EXTRA_COORDS), resolveCityScene, fetchCityWeather, startWeatherCanvas };
 })(typeof window !== "undefined" ? window : globalThis);
