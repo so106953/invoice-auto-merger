@@ -131,6 +131,10 @@
       }
     }
 
+    if (destination === "出差行程") {
+      if (/^[一-龥A-Za-z]{2,12}$/.test(raw) && !/出差|明天|今天|后天|下周|行程|^去|^到/.test(raw)) destination = raw;
+      else return { action: "unknown", error: "请写明目的地，例如「明天去上海出差」" };
+    }
     return {
       action: "start",
       destination,
@@ -594,10 +598,11 @@
     for (const f of files) {
       const cat = (f.invoice && f.invoice.category) || "other";
       const meta = CATEGORY_META[cat] || CATEGORY_META.other;
-      if (!byCategory[cat]) byCategory[cat] = { label: meta.label, icon: meta.icon, count: 0, amount: 0 };
+      if (!byCategory[cat]) byCategory[cat] = { label: meta.label, icon: meta.icon, count: 0, amount: 0, missing: 0 };
       byCategory[cat].count += 1;
       const amt = f.invoice && f.invoice.amount;
-      if (typeof amt === "number" && !Number.isNaN(amt)) {
+      if (!Number.isFinite(amt)) byCategory[cat].missing += 1;
+      else {
         byCategory[cat].amount = Math.round((byCategory[cat].amount + amt) * 100) / 100;
         if (cat !== "hotel_folio" && cat !== "taxi_itinerary" && cat !== "toll_itinerary") {
           reimbursable = Math.round((reimbursable + amt) * 100) / 100;
@@ -787,6 +792,7 @@
       try {
         const srcDoc = await PDFDocument.load(rec.buffer, { ignoreEncryption: false });
         const pageIndices = srcDoc.getPageIndices();
+        if (!pageIndices.length) throw new Error("空白文档");
         for (const idx of pageIndices) {
           const srcPage = srcDoc.getPage(idx);
           const { width, height } = srcPage.getSize();
@@ -820,6 +826,9 @@
       } catch (err) {
         skipped.push({ name: rec.name, reason: err.message || "加密或损坏" });
       }
+    }
+    if (skipped.length) {
+      throw new Error(`有 ${skipped.length} 份 PDF 无法读取，请检查加密或损坏的文件：${skipped.map(x => x.name).join("、")}`);
     }
     if (totalPages === 0) throw new Error("没有可合并的有效 PDF 页面");
     const bytes = await mergedPdf.save({ useObjectStreams: false });
@@ -855,11 +864,23 @@
     });
   }
 
-  async function dbSet(key, value) {
+  function dbSet(key, value) {
+    return dbSetMany({ [key]: value });
+  }
+
+  // 行程、归档与去重索引共同提交，避免只清空了当前行程。
+  async function dbSetMany(entries) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("kv", "readwrite");
-      tx.objectStore("kv").put(value, key);
+      tx.onabort = () => reject(tx.error || new Error("保存已中止"));
+      try {
+        const store = tx.objectStore("kv");
+        for (const [key, value] of Object.entries(entries)) store.put(value, key);
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -1132,7 +1153,7 @@
     cleanMaybeEncodedName,
     mergeInvoicesLossless,
     dbGet,
-    dbSet,
+    dbSet, dbSetMany,
     blobGet,
     blobSet,
     blobDelete,
