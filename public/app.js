@@ -406,8 +406,7 @@
   });
 
   let isInvoiceListCollapsed = true;
-  let _lastCitySceneKey = "";
-  let _lastWeatherCity = "";
+
 
   function formatMdZh(ymd) {
     if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || "";
@@ -438,56 +437,82 @@
     };
   }
 
-  function updateCityBackdrop(destination) {
-    if (!window.CitySkyline) return;
-    const scene = window.CitySkyline.resolveCityScene(destination);
-    const key = `${scene.id}|${scene.landmark}`;
-    if (key !== _lastCitySceneKey) {
-      _lastCitySceneKey = key;
-      const eyebrow = $("hero-eyebrow");
-      if (eyebrow) eyebrow.textContent = destination ? `${scene.en} · ${scene.landmark}` : "BUSINESS TRIP · 商旅行程";
-    }
+  const weatherBadge = $("trip-weather-badge");
+  const weatherCanvas = $("weather-fx");
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let weatherState = {};
+  let ticketVisible = false;
 
-    // 异步拉取目的地真实天气（带动效 SVG + 今日高低温 + 点击查看体感/湿度/风速并刷新）
-    const badge = $("trip-weather-badge");
-    if (!badge) return;
-    if (!destination) {
-      badge.classList.add("hidden");
-      _lastWeatherCity = "";
-      return;
-    }
-    const renderWeatherBadge = (w) => {
-      if (!w || !activeTrip || activeTrip.destination !== destination) return;
-      document.body.dataset.weather = w.kind || "cloudy";
-      badge.className = `weather-pill wk-${w.kind || "cloudy"}`;
-      const rangeStr = w.tMin != null && w.tMax != null ? `${w.tMin}°~${w.tMax}°` : "";
-      const humStr = w.humidity != null ? `湿度${w.humidity}%` : "";
-      const subText = [rangeStr, humStr].filter(Boolean).join(" · ");
-      badge.innerHTML = `
-        ${w.svg || ""}
-        <div class="w-text-col">
-          <span class="w-main-line">${esc(w.city)} ${w.temp}°C ${esc(w.text)}</span>
-          ${subText ? `<span class="w-sub-line">${esc(subText)}</span>` : ""}
-        </div>
-      `;
-      badge.onclick = async () => {
-        const feelsTip = w.feels != null ? `体感 ${w.feels}°C` : "";
-        const windTip = w.wind != null ? `风速 ${w.wind} km/h` : "";
-        const detail = [`${w.city}实时天气：${w.text} ${w.temp}°C`, feelsTip, rangeStr ? `今日 ${rangeStr}` : "", humStr, windTip]
-          .filter(Boolean)
-          .join(" · ");
-        toast(detail);
-        const fresh = await window.CitySkyline.fetchCityWeather(destination, true);
-        if (fresh) renderWeatherBadge(fresh);
-      };
-      badge.classList.remove("hidden");
-    };
-    if (destination === _lastWeatherCity && !badge.classList.contains("hidden")) return;
-    _lastWeatherCity = destination;
-    if (window.CitySkyline.fetchCityWeather) {
-      window.CitySkyline.fetchCityWeather(destination).then(renderWeatherBadge);
-    }
+  function animateWeather() {
+    const kind = ticketVisible && !document.hidden && !motion.matches && !weatherState.stale
+      ? weatherState.data?.kind : "";
+    weatherCanvas.closest(".ticket").dataset.weather = weatherState.stale ? "" : weatherState.data?.kind || "";
+    window.CitySkyline?.startWeatherCanvas(weatherCanvas, kind);
   }
+
+  function showWeather() {
+    const { data, loading, stale } = weatherState;
+    weatherBadge.disabled = !!loading;
+    if (!data) {
+      weatherBadge.textContent = loading ? "正在获取目的地天气…" : "天气暂不可用 · 点此重试 ↻";
+    } else {
+      const time = new Date(data.timestamp).toLocaleTimeString("zh-CN", {hour:"2-digit", minute:"2-digit"});
+      const range = data.tMin != null && data.tMax != null ? ` · ${data.tMin}° 至 ${data.tMax}°` : "";
+      const status = loading ? "刷新中…" : stale ? `上次获取 ${time} · 重试` : "当前天气";
+      weatherBadge.innerHTML = `${data.svg}
+        <span><strong>${data.temp}°C ${esc(data.text)}</strong> ${range}</span>
+        <small>${status} ↻</small>`;
+    }
+    animateWeather();
+  }
+
+  async function updateCityBackdrop(destination, force = false) {
+    if (destination !== weatherState.city) {
+      weatherState = { city: destination };
+      weatherBadge.textContent = "";
+      animateWeather();
+    }
+    const state = weatherState;
+    if (!destination || state.loading || document.hidden || (!force && Date.now() < state.next)) return;
+    state.loading = true;
+    showWeather();
+    const result = await window.CitySkyline?.fetchCityWeather(destination, force);
+    // 旧行程的慢响应不得覆盖新目的地。
+    if (state !== weatherState) return;
+    state.loading = false;
+    state.stale = !result;
+    if (result) state.data = result;
+    state.next = result ? result.timestamp + 600000 : Date.now() + 60000;
+    showWeather();
+  }
+
+  weatherBadge.onclick = () => {
+    const w = weatherState.data;
+    if (w && !weatherState.stale) {
+      toast([w.city, w.feels != null && `体感 ${w.feels}°C`, w.humidity != null && `湿度 ${w.humidity}%`,
+        w.wind != null && `风速 ${w.wind} km/h`, "Open-Meteo"].filter(Boolean).join(" · "));
+    }
+    updateCityBackdrop(weatherState.city, true);
+  };
+
+  function refreshVisibleWeather() {
+    if (ticketVisible && !document.hidden) updateCityBackdrop(activeTrip?.destination || "");
+  }
+  new IntersectionObserver(([entry]) => {
+    ticketVisible = entry.isIntersecting;
+    animateWeather();
+    refreshVisibleWeather();
+  }).observe(weatherCanvas.closest(".ticket"));
+  motion.addEventListener("change", animateWeather);
+  document.addEventListener("visibilitychange", () => {
+    animateWeather();
+    refreshVisibleWeather();
+  });
+  window.addEventListener("online", () => {
+    if (weatherState.stale) weatherState.next = 0;
+    refreshVisibleWeather();
+  });
+  setInterval(refreshVisibleWeather, 30000);
 
   const foldBtnEl = $("btn-toggle-fold");
   if (foldBtnEl) {

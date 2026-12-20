@@ -477,6 +477,18 @@
   }
 
   const _weatherCache = new Map();
+  async function weatherRequest(url) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 7000);
+    try {
+      const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("天气服务暂不可用");
+      return await response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function fetchCityWeather(destination, forceRefresh = false) {
     const dest = String(destination || "").trim();
     if (!dest || typeof fetch === "undefined") return null;
@@ -487,13 +499,10 @@
       // 优先查具体城市精准经纬度（避免区域兜底场景把“厦门/青岛/长沙”误查成主城坐标）
       let lat = null;
       let lon = null;
-      for (const [k, pair] of Object.entries(EXTRA_COORDS)) {
-        if (dest.includes(k)) {
-          lat = pair[0];
-          lon = pair[1];
-          break;
-        }
-      }
+      // 优先匹配最具体的地名，避免“山东青岛”落到省会。
+      const city = dest.replace(/市$/, "");
+      const key = Object.keys(EXTRA_COORDS).find(k => city.endsWith(k));
+      if (key && !(key === "吉林" && dest.endsWith("市"))) [lat, lon] = EXTRA_COORDS[key];
       let wJson = null;
       // 优先走同源 Vercel 云端天气代理（国内 4G/5G 手机直连秒开，不受直连海外超时影响）
       try {
@@ -502,39 +511,33 @@
           q.set("lat", String(lat));
           q.set("lon", String(lon));
         }
-        const proxyResp = await fetch(`/api/weather?${q.toString()}`);
-        if (proxyResp.ok) {
-          const pj = await proxyResp.json();
-          if (pj && pj.ok && pj.current) wJson = pj;
-        }
+        const pj = await weatherRequest(`/api/weather?${q.toString()}`);
+        if (pj?.ok && pj.current) wJson = pj;
       } catch (_) {}
 
       if (!wJson) {
         if (lat == null || lon == null) {
-          const geoResp = await fetch(
+          const geo = await weatherRequest(
             `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(dest)}&count=1&language=zh&format=json`
           );
-          if (!geoResp.ok) return null;
-          const geo = await geoResp.json();
           const hit = geo && geo.results && geo.results[0];
           if (!hit) return null;
           lat = hit.latitude;
           lon = hit.longitude;
         }
-        const wResp = await fetch(
+        wJson = await weatherRequest(
           `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto`
         );
-        if (!wResp.ok) return null;
-        wJson = await wResp.json();
       }
       const cur = wJson && wJson.current;
-      if (!cur || typeof cur.temperature_2m !== "number") return null;
+      if (!Number.isFinite(cur?.temperature_2m) || !Number.isFinite(cur.weather_code)) return null;
       const w = decodeWmoWeather(cur.weather_code, cur.is_day);
       const daily = wJson.daily || {};
-      const tMax = Array.isArray(daily.temperature_2m_max) ? Math.round(daily.temperature_2m_max[0]) : null;
-      const tMin = Array.isArray(daily.temperature_2m_min) ? Math.round(daily.temperature_2m_min[0]) : null;
+      const tMax = Number.isFinite(daily.temperature_2m_max?.[0]) ? Math.round(daily.temperature_2m_max[0]) : null;
+      const tMin = Number.isFinite(daily.temperature_2m_min?.[0]) ? Math.round(daily.temperature_2m_min[0]) : null;
       const data = {
         city: dest,
+        timestamp: Date.now(),
         temp: Math.round(cur.temperature_2m),
         feels: typeof cur.apparent_temperature === "number" ? Math.round(cur.apparent_temperature) : null,
         humidity: typeof cur.relative_humidity_2m === "number" ? Math.round(cur.relative_humidity_2m) : null,
@@ -557,33 +560,29 @@
    */
   let _wxRaf = null;
   let _wxKind = "";
-  let _wxResizeBound = false;
-
+  let observer;
   function startWeatherCanvas(canvas, kind) {
-    if (!canvas || typeof window === "undefined") return;
-    if (kind === _wxKind && _wxRaf) return;
-    if (_wxRaf) {
-      cancelAnimationFrame(_wxRaf);
-      _wxRaf = null;
-    }
-    _wxKind = kind || "";
+    if (!canvas || (kind === _wxKind && _wxRaf)) return;
+    cancelAnimationFrame(_wxRaf);
+    _wxRaf = null;
+    observer?.disconnect();
+    _wxKind = kind;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    canvas.width = 0;
+    if (!kind) return;
 
+    const W = () => canvas.clientWidth;
+    const H = () => canvas.clientHeight;
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
+      canvas.width = Math.floor(W() * dpr);
+      canvas.height = Math.floor(H() * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-    if (!_wxResizeBound) {
-      _wxResizeBound = true;
-      window.addEventListener("resize", resize);
-    }
-
-    const W = () => window.innerWidth;
-    const H = () => window.innerHeight;
+    observer = new ResizeObserver(resize);
+    observer.observe(canvas);
 
     // 真实自然大气物理粒子（仿 Apple Weather 质感：体积感积云、渐变雨丝+水花、柔焦阳光晕、景深飘雪、真实薄雾）
     const particles = [];
@@ -602,14 +601,14 @@
     };
 
     if (kind === "rain" || kind === "thunder") {
-      const count = kind === "thunder" ? 130 : 95;
+      const count = kind === "thunder" ? 70 : 48;
       for (let i = 0; i < count; i++) {
         const depth = Math.random();
         particles.push({
           x: Math.random() * (W() + 120),
           y: Math.random() * H(),
           len: 20 + depth * 32,
-          vy: 13 + depth * 14,
+          vy: 7 + depth * 8,
           vx: -2.4 - depth * 1.8,
           alpha: 0.18 + depth * 0.34,
           w: 0.7 + depth * 0.9,
@@ -692,9 +691,11 @@
     let meteor = null;
     const ripples = [];
 
-    const tick = () => {
+    let lastFrame = 0;
+    const tick = (now = 0) => {
       _wxRaf = requestAnimationFrame(tick);
-      if (document.hidden) return;
+      if (document.hidden || now - lastFrame < 32 || !W() || !H()) return;
+      lastFrame = now;
       t += 1;
       const w = W();
       const h = H();
@@ -818,8 +819,8 @@
           const y2 = d.y + d.len;
           const rg = ctx.createLinearGradient(d.x, d.y, x2, y2);
           rg.addColorStop(0, "rgba(186, 230, 253, 0)");
-          rg.addColorStop(0.75, `rgba(56, 152, 206, ${d.alpha * 0.75})`);
-          rg.addColorStop(1, `rgba(14, 116, 144, ${d.alpha})`);
+          rg.addColorStop(0.75, `rgba(192, 230, 254, ${d.alpha * 0.75})`);
+          rg.addColorStop(1, `rgba(210, 242, 255, ${d.alpha})`);
           ctx.strokeStyle = rg;
           ctx.lineWidth = d.w;
           ctx.beginPath();
@@ -832,7 +833,7 @@
           const rp = ripples[i];
           rp.r += 0.45;
           rp.a *= 0.9;
-          ctx.strokeStyle = `rgba(14, 116, 144, ${rp.a})`;
+          ctx.strokeStyle = `rgba(210, 242, 255, ${rp.a})`;
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.35, 0, 0, Math.PI * 2);
@@ -841,7 +842,7 @@
         }
         if (kind === "thunder") {
           if (t >= nextFlashAt) {
-            flashAlpha = 0.32;
+            flashAlpha = 0.14;
             nextFlashAt = t + 160 + Math.random() * 240;
           }
           if (flashAlpha > 0.01) {
