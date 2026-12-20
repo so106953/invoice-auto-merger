@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <title>出差发票助手 · Web App</title>
-  <link rel="stylesheet" href="/style.css?v=36" />
+  <link rel="stylesheet" href="/style.css?v=37" />
   <!-- 原版无损 PDF 拼接 (pdf-lib) + 浏览器端 PDF 文本解析 (pdf.js) + 压缩包自动解压 (JSZip) -->
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" defer></script>
@@ -36,6 +36,10 @@
 
     <!-- 页面 1：行程与发票轨迹工作台 -->
     <main id="view-trip" class="view active">
+      <div id="switcher" class="hidden">
+        <select id="trip-select" aria-label="切换行程"></select>
+        <button class="btn btn-secondary" id="new-trip">＋ 新行程</button>
+      </div>
       <section id="no-trip-card">
         <svg class="landscape" viewBox="0 0 348 144" aria-hidden="true">
           <defs>
@@ -62,7 +66,7 @@
         </div>
         <button id="btn-cmd-go" class="btn btn-primary">开启行程</button>
         <div class="guide">
-          <details><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M3 14v7h18v-7"/></svg><span><b>导入发票</b>支持照片、PDF 和 ZIP 压缩包</span></summary><p>开启行程后可批量上传文件，也可在「邮箱」绑定账号后同步附件。</p></details>
+          <details><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M3 14v7h18v-7"/></svg><span><b>导入发票</b>支持照片、PDF 和 ZIP 压缩包</span></summary><p>开启行程后可批量上传文件，也可在「设置」绑定账号后同步附件。</p></details>
           <details><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H3v17h18V9M7 11l4 4L22 3"/></svg><span><b>核对清单</b>按行程排序，核对日期和金额</span></summary><p>可手动修改分类、日期和金额，长按拖动调整顺序。水单和行程单不重复计入报销总额。</p></details>
           <details><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span><b>合并导出</b>保留 PDF 原页，生成报销合集</span></summary><p>先预览原件，再按清单顺序合并。结束封存后可在「归档」下载 PDF 和 CSV 明细。</p></details>
         </div>
@@ -100,9 +104,9 @@
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
               同步邮箱
             </button>
-            <button id="btn-resort" class="btn btn-secondary">
+            <button id="open-sort" class="btn btn-secondary">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-              轨迹排序
+              排序模板
             </button>
             <button id="btn-preview-merged" class="btn btn-secondary">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -125,10 +129,15 @@
               <button id="btn-toggle-fold" class="fold-toggle-btn hidden" type="button">展开全部 ▾</button>
             </div>
           </div>
-          <input type="search" id="invoice-search" aria-label="搜索发票" placeholder="搜索文件名、类别、日期或金额"/>
+          <div class="list-tools">
+            <button id="current-sort"></button><button id="undo-sort" class="hidden">撤销排序</button>
+            <button id="report">报销单</button>
+          </div>
+          <div id="duplicates" class="hidden"></div>
+          <input type="search" id="invoice-search" aria-label="搜索发票" placeholder="搜索票号、文件名、类别、日期或金额"/>
           <div id="search-status" role="status"></div>
           <div id="invoice-list" class="invoice-list">
-            <div class="empty-inline">点击上方「📤 手动上传发票」或「📧 同步邮箱」添加发票</div>
+            <div class="empty-inline">点击上方「手动上传发票」或「同步邮箱」添加发票</div>
           </div>
         </section>
       </div>
@@ -137,6 +146,10 @@
     <!-- 页面 2：已封存历史行程 -->
     <main id="view-archive" class="view">
       <section class="card">
+        <div class="section-title">报销统计</div>
+        <div class="period"><select id="year" aria-label="统计年份"></select><select id="month" aria-label="统计月份"></select></div>
+        <div id="statistics"></div>
+        <p class="hint-text">按归档票据截止日期统计金额，辅助凭证不重复计入。</p>
         <div class="section-title">行程归档</div>
         <div id="archive-list" class="archive-list">
           <div class="empty-inline">暂无封存记录（说“行程结束”后将自动生成原版 PDF 与报销明细表归档至此）</div>
@@ -151,7 +164,7 @@
           <div class="section-title" style="margin-bottom:0;">邮箱同步</div>
           <button id="btn-add-email" class="btn btn-primary btn-sm" type="button">＋ 添加邮箱</button>
         </div>
-        <p class="hint-text">已保存的邮箱账号与授权码默认脱敏隐藏防误触，支持同时绑定多个邮箱（如 QQ 邮箱 + 企业邮箱）一键同步抓取发票与压缩包。</p>
+        <p class="hint-text">邮箱配置在本机加密保存。同步时仅向当前行程添加附件，授权码会发送给同步服务。</p>
 
         <!-- 已保存的多邮箱脱敏列表 -->
         <div id="email-accounts-list" class="email-acc-list"></div>
@@ -159,7 +172,7 @@
         <!-- 折叠式邮箱添加/编辑表单（默认隐藏，点“添加邮箱”或“编辑”展开） -->
         <div id="email-editor-box" class="email-editor-box hidden">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <strong id="email-editor-title" style="font-size:13.5px;color:#0369a1;">添加新邮箱</strong>
+            <strong id="email-editor-title" style="font-size:13.5px;color:var(--pine);">添加新邮箱</strong>
             <button id="btn-close-email-editor" class="btn btn-sm btn-secondary" type="button">收起 ✕</button>
           </div>
           <div class="field">
@@ -185,15 +198,15 @@
             <label>IMAP 授权码（保存于本机，连接时发送至同步服务）</label>
             <div style="display:flex;gap:6px;align-items:center;">
               <input id="em-pass" type="password" placeholder="请输入邮箱 IMAP 授权码" style="flex:1;" />
-              <button id="btn-toggle-pass" class="mini-btn" type="button" title="显示/隐藏授权码">👁️</button>
+              <button id="btn-toggle-pass" class="mini-btn" type="button" title="显示/隐藏授权码">显示</button>
             </div>
           </div>
           <div class="field-row">
             <label class="chk"><input id="em-only-kw" type="checkbox" checked /><span>仅抓取发票/行程/酒店/油票相关邮件</span></label>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button id="btn-test-email" class="btn btn-secondary" style="flex:1;" type="button">🔍 测试连接</button>
-            <button id="btn-save-email" class="btn btn-primary" style="flex:1.4;" type="button">💾 保存并隐藏</button>
+            <button id="btn-test-email" class="btn btn-secondary" style="flex:1;" type="button">测试连接</button>
+            <button id="btn-save-email" class="btn btn-primary" style="flex:1.4;" type="button">保存并隐藏</button>
           </div>
         </div>
 
@@ -210,18 +223,24 @@
         </div>
       </section>
 
+      <section class="card">
+        <div class="section-title">数据备份</div>
+        <p class="hint-text">包含所有行程、票据及模板，不含邮箱设置和授权码。ZIP 未加密，请妥善保管，只恢复自己的备份。</p>
+        <div class="pair"><button id="backup" class="btn btn-secondary">导出备份</button><button id="restore" class="btn btn-secondary">恢复备份</button></div>
+        <input id="restore-file" type="file" accept=".zip" hidden>
+      </section>
       <section class="card" style="margin-top:12px;">
-        <div class="section-title">🔔 通知提醒与主屏版本更新</div>
+        <div class="section-title">通知提醒与主屏版本更新</div>
         <p class="hint-text">开启通知后，当自动扫描到新邮件发票或行程归档封存时，手机将弹出系统通知提醒（iPhone 需先「添加到主屏幕」后在桌面图标内点击开启）。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">🔔 开启系统通知</button>
-          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">🔄 检查更新 (v36)</button>
+          <button id="btn-enable-notify" class="btn btn-secondary" style="flex:1;">开启系统通知</button>
+          <button id="btn-force-update" class="btn btn-secondary" style="flex:1;">检查更新 (v37)</button>
         </div>
         <div id="notify-status-text" class="hint-text" style="margin-top:8px;margin-bottom:0;"></div>
       </section>
 
       <section class="card" style="margin-top:12px;">
-        <div class="section-title">📱 添加到手机主屏幕</div>
+        <div class="section-title">添加到手机主屏幕</div>
         <p class="hint-text">
           <strong>iPhone Safari：</strong>点底部「分享」→「添加到主屏幕」<br />
           <strong>安卓 Chrome：</strong>点右上角菜单 →「安装应用 / 添加到主屏幕」
@@ -237,7 +256,7 @@
           <div id="preview-sub" class="preview-sub">共 0 页</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
-          <button id="btn-preview-download" class="btn btn-primary btn-sm hidden">⬇️ 下载PDF</button>
+          <button id="btn-preview-download" class="btn btn-primary btn-sm hidden">下载PDF</button>
           <button id="btn-close-preview" class="mini-btn">✕</button>
         </div>
       </div>
@@ -264,14 +283,49 @@
         <span class="nav-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
         </span>
-        <span class="nav-text">邮箱</span>
+        <span class="nav-text">设置</span>
       </button>
     </nav>
   </div>
 
+  <dialog id="sort-dialog" aria-labelledby="sort-title">
+    <header><h2 id="sort-title">排序模板</h2><button class="close" aria-label="关闭">×</button></header>
+    <div class="sheet">
+      <select id="rule-select" aria-label="选择排序模板"></select>
+      <p id="rule-tip"></p>
+      <div id="rule-editor" hidden>
+        <input id="rule-name" type="text" maxlength="24" placeholder="模板名称" aria-label="模板名称">
+        <select id="rule-mode" aria-label="排列方式">
+          <option value="category">类别优先 · 同类按日期</option>
+          <option value="categoryAmount">类别优先 · 同类按金额降序</option>
+          <option value="day">日期优先 · 同日按类别</option>
+          <option value="amount">全部按金额降序</option>
+        </select>
+        <div id="order-list"></div>
+        <div class="pair"><button id="save-rule" class="btn btn-secondary">保存模板</button><button id="remove-rule" class="btn btn-danger-outline">删除模板</button></div>
+      </div>
+      <button class="btn btn-secondary" id="copy-rule">＋ 自定义类别顺序</button>
+      <button id="learn-rule" class="btn btn-secondary">从当前清单提取类别顺序</button>
+      <h3>排列预览</h3><ol id="order-preview"></ol>
+      <button id="btn-resort" class="btn btn-secondary">重新识别并按轨迹排序</button>
+    </div>
+    <footer><button id="apply-rule" class="btn btn-primary">应用到当前行程</button></footer>
+  </dialog>
+  <dialog id="form-dialog" aria-labelledby="form-title">
+    <header><h2 id="form-title">报销单模板</h2><button class="close" aria-label="关闭">×</button></header>
+    <div class="sheet">
+      <label>单据标题<input type="text" id="form-name" maxlength="60"></label>
+      <label>公司名称<input type="text" id="company" maxlength="80"></label>
+      <div class="pair"><label>部门<input type="text" id="dept" maxlength="40"></label><label>报销人<input type="text" id="person" maxlength="40"></label></div>
+      <h3>明细列</h3><div id="columns"></div>
+      <p>按当前清单顺序生成 CSV。封存时一并保存报销单和标准明细。</p>
+    </div>
+    <footer class="pair"><button class="btn btn-secondary" id="save-form">保存模板</button><button class="btn btn-primary" id="download-form">导出报销单</button></footer>
+  </dialog>
   <div role="status" id="toast" class="toast hidden"></div>
-  <script src="/engine.js?v=36"></script>
-  <script src="/city-skyline.js?v=36"></script>
-  <script src="/app.js?v=36"></script>
+  <script src="/engine.js?v=37"></script>
+  <script src="/city-skyline.js?v=37"></script>
+  <script src="/workspace.js?v=37"></script>
+  <script src="/app.js?v=37"></script>
 </body>
 </html>

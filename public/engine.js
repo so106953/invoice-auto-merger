@@ -17,7 +17,7 @@
     other: { label: "其他发票", icon: "📄", order: 40 },
     hotel_invoice: { label: "酒店发票", icon: "🏨", order: 80 },
     hotel_folio: { label: "酒店水单", icon: "🧾", order: 85 },
-    fuel: { label: "油票(置底)", icon: "⛽", order: 999 },
+    fuel: { label: "油票", icon: "⛽", order: 999 },
   };
 
   const WEEKDAY_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7 };
@@ -621,8 +621,6 @@
       const note =
         inv.category === "hotel_folio" || inv.category === "taxi_itinerary" || inv.category === "toll_itinerary"
           ? "辅助凭证(不重复计入总额)"
-          : inv.category === "fuel"
-          ? "油票置底"
           : "";
       rows.push([
         idx + 1,
@@ -1152,7 +1150,7 @@
     convertImageToPdfBuffer,
     cleanMaybeEncodedName,
     mergeInvoicesLossless,
-    dbGet,
+    openDB, dbGet,
     dbSet, dbSetMany,
     blobGet,
     blobSet,

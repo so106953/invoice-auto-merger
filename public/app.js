@@ -34,7 +34,7 @@
 
   const CAT_OPTS = Object.entries(E.CATEGORY_META).map(([k, v]) => ({
     value: k,
-    label: `${v.icon} ${v.label}`,
+    label: v.label,
   }));
 
   let activeTrip = null;
@@ -153,13 +153,13 @@
     }
     box.classList.remove("hidden");
     box.innerHTML = `
-      <div class="merged-ready-title">✅ 原版无损合并已完成：${esc(latestMerged.name)}</div>
+      <div class="merged-ready-title">原版无损合并已完成：${esc(latestMerged.name)}</div>
       <div class="merged-ready-sub">共 ${latestMerged.totalPages} 页 · 原版体积 ${esc(latestMerged.sizeText)} · 零压缩零重绘</div>
       <div class="merged-ready-actions">
-        <button id="btn-dl-merged-file" class="btn btn-primary btn-sm">⬇️ 下载合并后文件</button>
-        <button id="btn-open-merged-raw" class="btn btn-secondary btn-sm">📄 打开原文件预览</button>
-        <button id="btn-share-merged-file" class="btn btn-secondary btn-sm">📤 分享/存文件</button>
-        <button id="btn-dl-merged-csv" class="btn btn-secondary btn-sm">📊 导出明细 CSV</button>
+        <button id="btn-dl-merged-file" class="btn btn-primary btn-sm">下载合并后文件</button>
+        <button id="btn-open-merged-raw" class="btn btn-secondary btn-sm">打开原文件预览</button>
+        <button id="btn-share-merged-file" class="btn btn-secondary btn-sm">分享/存文件</button>
+        <button id="btn-dl-merged-csv" class="btn btn-secondary btn-sm">导出明细 CSV</button>
       </div>
     `;
     $("btn-dl-merged-file").addEventListener("click", () => {
@@ -189,13 +189,13 @@
       return;
     }
     if (Notification.permission === "granted") {
-      btn.textContent = "🔔 系统通知已开启";
-      el.textContent = "✅ 已授权系统通知：有新邮件发票归档或行程封存时会自动弹窗提醒。";
+      btn.textContent = "系统通知已开启";
+      el.textContent = "已授权系统通知：有新邮件发票归档或行程封存时会自动弹窗提醒。";
     } else if (Notification.permission === "denied") {
       btn.textContent = "🔕 通知已被拦截";
       el.textContent = "请在手机系统设置中允许本应用发送通知。";
     } else {
-      btn.textContent = "🔔 开启系统通知";
+      btn.textContent = "开启系统通知";
       el.textContent = "尚未开启系统通知，点击上方按钮即可授权。";
     }
   }
@@ -242,13 +242,13 @@
 
     pagesBox.style.padding = "0";
     pagesBox.innerHTML = `
-      <div style="width:100%;padding:8px 12px;background:#1e3a52;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;position:sticky;top:0;z-index:5;">
+      <div style="width:100%;padding:8px 12px;background:#153d32;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;position:sticky;top:0;z-index:5;">
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" id="pv-zoom-out" class="btn btn-sm btn-secondary" style="padding:4px 10px;">－</button>
           <button type="button" id="pv-zoom-reset" class="btn btn-sm btn-secondary" style="padding:4px 9px;min-width:54px;">100%</button>
           <button type="button" id="pv-zoom-in" class="btn btn-sm btn-secondary" style="padding:4px 10px;">＋</button>
         </div>
-        <a href="${currentPreviewBlobUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-primary" style="text-decoration:none;">↗️ 系统打开原文件</a>
+        <a href="${currentPreviewBlobUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-primary" style="text-decoration:none;">系统打开原文件</a>
       </div>
       <div id="pv-viewport" style="width:100%;flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px 10px 36px;touch-action:pan-x pan-y;">
         <div id="pv-stage" style="width:100%;max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px;transform-origin:top left;">
@@ -374,6 +374,283 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
+  const W = window.InvoiceWorkspace;
+  let parked = [], templates = [], reportForm = W.defaultForm;
+  let managing = false, initializing = true, undo = null;
+  const busy = () => initializing || managing || importing || archiving || isSyncingEmail ||
+    ["btn-resort","btn-merge-export","btn-preview-merged"].some(id => $(id).disabled);
+
+  function sortCurrent() {
+    if (!activeTrip.manual_order_locked) activeTrip.files = W.sort(activeTrip.files, activeTrip.rule);
+  }
+  function rememberOrder() {
+    undo = { ids: activeTrip.files.map(f => f.id), rule: activeTrip.rule, manual: activeTrip.manual_order_locked };
+  }
+  $("undo-sort").onclick = async () => {
+    if (!undo || busy()) return;
+    const map = new Map(activeTrip.files.map(f=>[f.id,f]));
+    activeTrip.files = undo.ids.map(id=>map.get(id)).filter(Boolean);
+    activeTrip.rule = undo.rule;
+    activeTrip.manual_order_locked = undo.manual;
+    undo = null;
+    invalidateMerged();
+    await persistState();
+    renderTrip();
+  };
+
+  function renderSwitcher() {
+    const all = [activeTrip,...parked].filter(Boolean);
+    $("switcher").classList.toggle("hidden", !all.length);
+    $("new-trip").hidden = !activeTrip;
+    $("trip-select").replaceChildren();
+    if (!activeTrip) $("trip-select").add(new Option("返回已有行程…",""));
+    for (const trip of all) $("trip-select").add(new Option(
+      trip.destination + " · " + trip.start_date + " · " + trip.files.length + " 张", trip.id));
+  }
+  async function switchTrip(id) {
+    if (busy() || document.body.classList.contains("is-reordering")) {
+      renderSwitcher();
+      return toast("请等待当前操作完成");
+    }
+    const before = activeTrip, others = parked;
+    managing = true;
+    try {
+      const all = [activeTrip,...parked].filter(Boolean);
+      activeTrip = all.find(t=>t.id===id) || null;
+      parked = all.filter(t=>t!==activeTrip);
+      await persistState();
+      undo = null;
+      invalidateMerged();
+      $("invoice-search").value = "";
+      isInvoiceListCollapsed = true;
+      renderTrip();
+      window.scrollTo(0,0);
+      if (!activeTrip) $("cmd-input").focus();
+    } catch {
+      activeTrip = before;
+      parked = others;
+      renderSwitcher();
+      toast("切换失败，请检查可用存储空间");
+    } finally { managing = false; }
+  }
+  $("new-trip").onclick = () => switchTrip("");
+  $("trip-select").onchange = e => switchTrip(e.target.value);
+
+  // 对比当前行程、其他未结行程和历史归档。仅提示，不自动删除同号文件。
+  function duplicateHints() {
+    const seen = new Map(), hints = new Map();
+    for (const a of archivedTrips) for (const n of a.numbers || []) seen.set(n, a.destination+"归档");
+    for (const t of parked) for (const f of t.files) if (f.invoice?.number) seen.set(f.invoice.number,t.destination+"行程");
+    for (const [i,f] of activeTrip.files.entries()) {
+      const n = f.invoice?.number;
+      if (!n) continue;
+      if (seen.has(n)) hints.set(f.id,"与"+seen.get(n)+"票号相同，请核对");
+      else seen.set(n,"第 "+(i+1)+" 张");
+    }
+    return hints;
+  }
+
+  const dialog = $("sort-dialog");
+  let draft, choices;
+  document.querySelectorAll("dialog .close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+  function previewOrder() {
+    const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft);
+    $("order-preview").innerHTML = preview.map(f=>
+      `<li>${esc(f.name)}<small>${esc(f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small></li>`
+    ).join("") || "导入发票后可在这里预览。";
+  }
+
+  function drawRanks() {
+    const box = $("order-list");
+    box.hidden = draft.mode === "amount";
+    box.replaceChildren();
+    function move(from,to) {
+      if (from===to || to<0 || to>=draft.order.length) return;
+      draft.order.splice(to,0,...draft.order.splice(from,1));
+      drawRanks();
+      previewOrder();
+    }
+    draft.order.forEach((key,i)=>{
+      const row=document.createElement("div");
+      const label=E.CATEGORY_META[key].label;
+      row.innerHTML=`<span class="grip">⠿</span><b>${i+1}　${esc(label)}</b>
+        <button aria-label="上移${label}" ${i===0?"disabled":""}>↑</button>
+        <button aria-label="下移${label}" ${i===draft.order.length-1?"disabled":""}>↓</button>`;
+      const [up,down]=row.querySelectorAll("button");
+      up.onclick=()=>move(i,i-1);
+      down.onclick=()=>move(i,i+1);
+      const grip=row.firstElementChild;
+      grip.onpointerdown=e=>{
+        grip.setPointerCapture(e.pointerId);
+        row.classList.add("moving");
+        let to=i;
+        grip.onpointermove=event=>{
+          const targets=[...box.children];
+          const y=event.clientY;
+          to=targets.findIndex(node=>y<node.getBoundingClientRect().bottom);
+          if (to<0) to=targets.length-1;
+          targets.forEach((node,k)=>node.classList.toggle("target",k===to));
+          const sheet=box.closest(".sheet"), bounds=sheet.getBoundingClientRect();
+          if(y<bounds.top+40) sheet.scrollTop-=12;
+          if(y>bounds.bottom-40) sheet.scrollTop+=12;
+        };
+        grip.onpointerup=()=>{ move(i,to); drawRanks(); };
+        grip.onpointercancel=drawRanks;
+      };
+      box.append(row);
+    });
+  }
+  function editRule(rule, custom) {
+    draft={...rule,order:[...rule.order]};
+    $("rule-editor").hidden=!custom;
+    $("remove-rule").hidden=!templates.some(r=>r.id===draft.id);
+    $("copy-rule").hidden=custom && !draft.id;
+    $("rule-tip").textContent=draft.mode==="route"
+      ? "新行程默认按轨迹排序。交通与住宿按行程衔接，附单紧跟主票，油票置底。"
+      : custom ? "拖动左侧手柄或点箭头调整类别。保存后可复用，应用仅影响当前行程。" : "按模板排列全部票据。可复制模板后调整顺序。";
+    $("rule-name").setCustomValidity("");
+    $("learn-rule").hidden=custom || !activeTrip.files.length;
+    $("rule-name").value=draft.name;
+    $("rule-mode").value=draft.mode;
+    $("btn-resort").hidden=custom;
+    if (custom) drawRanks();
+    previewOrder();
+    dialog.querySelector(".sheet").scrollTop=0;
+  }
+  function openRules(selected=activeTrip.rule) {
+    choices=[...W.builtins,...templates];
+    let index=choices.findIndex(r=>selected?.id ? r.id===selected.id : r.name===selected?.name);
+    if (selected && !selected.id && !W.builtins.some(r=>r===selected || (r.name===selected.name && r.mode===selected.mode && r.order.join()===selected.order.join()))) {
+      index=choices.push(selected)-1;
+    }
+    if(index<0 && selected?.id) index=choices.push(selected)-1;
+    const select=$("rule-select");
+    select.replaceChildren(...choices.map((r,i)=>new Option(r.name+(i===0?" · 默认":""),i)),new Option("＋ 新建自定义模板","new"));
+    select.selectedIndex=Math.max(index,0);
+    editRule(choices[select.selectedIndex],select.selectedIndex>=W.builtins.length);
+    if(!dialog.open) dialog.showModal();
+  }
+  $("open-sort").onclick=$("current-sort").onclick=()=>openRules();
+  $("copy-rule").onclick=()=>{
+    $("rule-select").value="new";
+    editRule({...draft,id:null,name:"",mode:draft.mode==="route"?"category":draft.mode},true);
+    $("rule-name").focus();
+  };
+  $("learn-rule").onclick=()=>{
+    $("rule-select").value="new";
+    editRule(W.fromList(activeTrip.files),true);
+    $("rule-tip").textContent="已按类别首次出现的先后排列，未出现的类别放在末尾。同类票据按日期排序。";
+    $("rule-name").focus();
+  };
+  $("rule-select").onchange=e=>{
+    if(e.target.value==="new") return $("copy-rule").onclick();
+    const i=e.target.selectedIndex;
+    editRule(choices[i],i>=W.builtins.length);
+  };
+  $("rule-mode").onchange=e=>{draft.mode=e.target.value;drawRanks();previewOrder();};
+  $("rule-name").oninput=e=>{draft.name=e.target.value.trim();e.target.setCustomValidity("");};
+  $("save-rule").onclick=async()=>{
+    if (!draft.name || [...W.builtins,...templates].some(r=>r.name===draft.name && (!draft.id || r.id!==draft.id))) {
+      $("rule-name").setCustomValidity("请填写未使用的模板名称");
+      return $("rule-name").reportValidity();
+    }
+    const saved={...draft,id:draft.id || crypto.randomUUID()};
+    const next=[...templates.filter(r=>r.id!==saved.id),saved];
+    await E.dbSet("templates",next);
+    templates=next;
+    openRules(saved);
+    $("rule-tip").textContent="模板已保存。点下方按钮应用到当前行程。";
+  };
+  $("remove-rule").onclick=async()=>{
+    if(!confirm("删除此模板？已应用的行程会保留现有顺序。")) return;
+    const next=templates.filter(r=>r.id!==draft.id);
+    await E.dbSet("templates",next);
+    templates=next;
+    openRules(null);
+  };
+  $("apply-rule").onclick=async()=>{
+    if (busy()) return alert("请等待当前操作完成");
+    rememberOrder();
+    activeTrip.rule=draft.mode==="route"?null:{...draft,name:draft.name||"自定义排序",order:[...draft.order]};
+    activeTrip.manual_order_locked=false;
+    sortCurrent();
+    invalidateMerged();
+    $("invoice-search").value="";
+    isInvoiceListCollapsed=false;
+    await persistState();
+    dialog.close();
+    renderTrip();
+    toast("已应用"+(activeTrip.rule?.name||"轨迹排序"));
+  };
+
+  $("report").onclick=()=>{
+    for(const k of ["company","dept","person"]) $(k).value=reportForm[k];
+    $("form-name").value=reportForm.title;
+    $("columns").innerHTML=Object.entries(W.columns).map(([k,label])=>
+      `<label><input type="checkbox" value="${k}" ${reportForm.columns.includes(k)?"checked":""}>${label}</label>`).join("");
+    $("form-dialog").showModal();
+  };
+  function readForm() {
+    return {title:$("form-name").value.trim() || W.defaultForm.title,company:$("company").value,
+      person:$("person").value,dept:$("dept").value,columns:[...document.querySelectorAll("#columns :checked")].map(el=>el.value)};
+  }
+  $("save-form").onclick=async()=>{
+    const form=readForm();
+    if(!form.columns.length) return alert("请至少选择一列");
+    await E.dbSet("report_form",form);
+    reportForm=form;
+    $("form-dialog").close();
+    toast("已保存报销单模板");
+  };
+  $("download-form").onclick=()=>{
+    const form=readForm();
+    if(!form.columns.length || !activeTrip.files.length) return alert("请先添加票据并选择明细列");
+    downloadBlob(W.report(activeTrip,form),activeTrip.destination+"报销单.csv","text/csv;charset=utf-8");
+  };
+
+  function statistics() {
+    const date=a=>resolveArchiveDateRange(a).end || "";
+    const year=$("year"), month=$("month");
+    const years=[...new Set(archivedTrips.map(a=>date(a).slice(0,4)))].sort().reverse();
+    const prev=year.value;
+    year.replaceChildren(new Option("全部年份",""),...years.map(y=>new Option(y+" 年",y)));
+    if(years.includes(prev)) year.value=prev;
+    month.disabled=!year.value;
+    if(!year.value) month.value="";
+    const list=archivedTrips.filter(a=>date(a).startsWith(year.value+(month.value?"-"+month.value:"")));
+    const sum=list.reduce((s,a)=>s+Math.round(a.reimbursable_amount*100),0)/100;
+    $("statistics").innerHTML=`<span>已归档报销金额<strong>¥${sum.toFixed(2)}</strong></span><span>${list.length} 次行程<br>${list.reduce((s,a)=>s+a.file_count,0)} 张票据</span>`;
+    return list;
+  }
+  $("month").add(new Option("全年",""));
+  for(let i=1;i<=12;i++) $("month").add(new Option(i+" 月",String(i).padStart(2,"0")));
+  $("month").onchange=$("year").onchange=renderArchive;
+
+  async function transfer(file) {
+    if(busy()) return toast("请等待当前操作完成");
+    managing=true;
+    const shell=document.querySelector(".webapp-shell");
+    shell.inert=true;
+    try {
+      toast(file?"正在校验备份…":"正在打包…");
+      if(file) {
+        if(await W.restore(file)) return location.reload();
+        toast("已取消恢复");
+      } else {
+        downloadBlob(await W.backup(),"发票助手-"+localTodayStr()+".zip","application/zip");
+        toast("已生成备份，请妥善保存");
+      }
+    } catch(e) {toast("操作失败："+e.message);}
+    finally {shell.inert=false;managing=false;}
+  }
+  $("backup").onclick=()=>transfer();
+  $("restore").onclick=()=>$("restore-file").click();
+  $("restore-file").onchange=e=>{
+    const file=e.target.files[0];
+    e.target.value="";
+    if(file) transfer(file);
+  };
+
   async function persistState(extra = {}) {
     // 持久化前剥离内联大体积二进制（均已单独存入 blobs 表），确保改日期/分类/金额毫秒级保存
     let lightTrip = null;
@@ -390,7 +667,7 @@
       const { pdf_bytes, ...rest } = a;
       return rest;
     });
-    await E.dbSetMany({ active_trip: lightTrip, archived_trips: lightArchives, ...extra });
+    await E.dbSetMany({ active_trip: lightTrip, parked, archived_trips: lightArchives, ...extra });
   }
 
   // 底部 Tab 切换
@@ -399,6 +676,8 @@
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
       document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
       window.scrollTo(0, 0);
+      $("toast").classList.add("hidden");
+      if (btn.dataset.view !== "email") closeEmailEditor();
       btn.classList.add("active");
       $(`view-${btn.dataset.view}`).classList.add("active");
       if (btn.dataset.view === "archive") renderArchive();
@@ -523,6 +802,7 @@
   }
 
   function renderTrip() {
+    renderSwitcher();
     updateCityBackdrop(activeTrip ? activeTrip.destination : "");
     const chip = $("trip-status-chip");
     if (!activeTrip) {
@@ -561,6 +841,11 @@
     }${pollTip}${activeTrip.last_sync_time ? ` · 上次同步 ${activeTrip.last_sync_time}` : ""}`;
 
     const files = activeTrip.files || [];
+    const hints = duplicateHints();
+    $("duplicates").classList.toggle("hidden", !hints.size);
+    $("duplicates").textContent = hints.size+" 张可能重复报销，请展开核对票号";
+    $("current-sort").textContent = (activeTrip.manual_order_locked ? "手动顺序" : activeTrip.rule?.name || "轨迹排序") + " ▾";
+    $("undo-sort").classList.toggle("hidden", !undo);
     const sum = E.computeSummary(files);
     const money = n => n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const strip = $("summary-strip");
@@ -578,7 +863,7 @@
     const matches = files.map(f => {
       const inv = f.invoice || {};
       if (category) return (inv.category || "other") === category;
-      return [f.name, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
+      return [f.name, inv.number, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
         .some(value => String(value ?? "").toLowerCase().includes(query));
     });
     listEl.replaceChildren();
@@ -612,16 +897,17 @@
     files.forEach((f, idx) => {
       if (!matches[idx]) return;
       const inv = f.invoice || { category: "other", date: "", time: "", amount: null };
-      const gKey = inv.category === "fuel" ? "__FUEL__" : inv.traj_date || inv.date || "__NODATE__";
+      const route = !activeTrip.rule && !activeTrip.manual_order_locked;
+      const gKey = route && inv.category === "fuel" ? "__FUEL__" : (route && inv.traj_date) || inv.date || "__NODATE__";
       if (gKey !== lastGroup) {
         lastGroup = gKey;
         const d = document.createElement("div");
         d.className = "day-divider" + (gKey === "__FUEL__" ? " fuel" : "");
         d.textContent =
           gKey === "__FUEL__"
-            ? "⛽ 油票汇总（统一置底，按开票日期排列）"
+            ? "油票汇总（统一置底，按开票日期排列）"
             : gKey === "__NODATE__"
-            ? "⚠️ 未识别日期（可手动补填日期后点「轨迹排序」）"
+            ? "未识别日期（可手动补填日期后点「轨迹排序」）"
             : gKey;
         listEl.appendChild(d);
       }
@@ -633,27 +919,30 @@
         (o) => `<option value="${o.value}" ${inv.category === o.value ? "selected" : ""}>${o.label}</option>`
       ).join("");
       const amtHtml = typeof inv.amount === "number" ? `<span class="amt-pill">¥${inv.amount.toFixed(2)}</span>` : "";
-      const archTag = f.from_archive ? `<span style="font-size:11px;color:#64748b;">📦 ${esc(f.from_archive)}</span>` : "";
+      const archTag = f.from_archive ? `<span style="font-size:11px;color:var(--muted);">${esc(f.from_archive)}</span>` : "";
 
       const amtVal = typeof inv.amount === "number" && !Number.isNaN(inv.amount) ? inv.amount.toFixed(2) : "";
       card.innerHTML = `
         <div class="inv-row-top">
           <span class="drag-handle" title="长按或拖动此手柄自由调序">⋮⋮</span>
           <span class="idx-dot">${idx + 1}</span>
-          <span class="date-pill">📅 ${esc(inv.date || "未识别")}${inv.time ? " " + esc(inv.time) : ""}</span>
+          <span class="date-pill">${esc(inv.date || "未识别")}${inv.time ? " " + esc(inv.time) : ""}</span>
           <select class="cat-select">${opts}</select>
           ${amtHtml}
           ${archTag}
         </div>
         <div class="inv-name">${esc(f.name)}</div>
         ${!inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
+        ${hints.has(f.id) ? `<div class="date-note">${esc(hints.get(f.id))}</div>` : ""}
+        <details class="number-edit"><summary>${inv.number ? "票号 "+esc(inv.number) : "补录发票号码"}</summary>
+          <input type="text" aria-label="发票号码" maxlength="32" value="${esc(inv.number)}"></details>
         <div class="inv-row-bottom">
           <div class="edit-fields">
             <input class="date-edit" type="date" value="${esc(inv.date || "")}" aria-label="发票日期" />
             <input class="amt-edit" type="number" step="0.01" min="0" placeholder="¥ 金额" value="${esc(amtVal)}" aria-label="发票金额" />
           </div>
           <div class="order-btns">
-            <button class="mini-btn prev-btn" title="预览这张发票">👁️</button>
+            <button class="mini-btn prev-btn" title="预览这张发票">查看</button>
             <button class="mini-btn up-btn" title="上移">↑</button>
             <button class="mini-btn down-btn" title="下移">↓</button>
             <button class="mini-btn del del-btn" title="删除">✕</button>
@@ -661,13 +950,24 @@
         </div>
       `;
 
+      card.querySelector(".number-edit input").onchange=async e=>{
+        const number=e.target.value.trim();
+        if(number && !/^([0-9]{10,12}-)?[0-9]{8}$|^[0-9]{20}$/.test(number)) {
+          e.target.value=inv.number||"";
+          return toast("请输入 8 位或 20 位票号，也可填写代码-8位票号");
+        }
+        inv.number=number;
+        inv.number_manual=true;
+        await persistState();
+        renderTrip();
+      };
       card.querySelector(".cat-select").addEventListener("change", async (e) => {
         const meta = CAT_OPTS.find((o) => o.value === e.target.value);
         files[idx].invoice.category = e.target.value;
         files[idx].invoice.category_manual = true; // 用户手动指定，重新识别时不覆盖
         if (meta) files[idx].invoice.category_label = meta.label;
         // 改类型后自动按轨迹重排（发票在上、水单紧跟），除非用户已手动锁定顺序
-        if (!activeTrip.manual_order_locked) activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+        sortCurrent();
         invalidateMerged();
         await persistState();
         renderTrip();
@@ -675,7 +975,7 @@
       card.querySelector(".date-edit").addEventListener("change", async (e) => {
         files[idx].invoice.date = e.target.value.trim();
         files[idx].invoice.date_manual = true;
-        if (!activeTrip.manual_order_locked) activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+        sortCurrent();
         invalidateMerged();
         await persistState();
         renderTrip();
@@ -684,6 +984,7 @@
         const raw = e.target.value.trim();
         const num = raw === "" ? null : Math.round(parseFloat(raw) * 100) / 100;
         files[idx].invoice.amount = num != null && !Number.isNaN(num) && num >= 0 ? num : null;
+        sortCurrent();
         invalidateMerged();
         await persistState();
         renderTrip();
@@ -695,6 +996,7 @@
       });
       card.querySelector(".up-btn").addEventListener("click", async () => {
         if (idx === 0) return;
+        rememberOrder();
         [files[idx - 1], files[idx]] = [files[idx], files[idx - 1]];
         activeTrip.manual_order_locked = true;
         invalidateMerged();
@@ -703,6 +1005,7 @@
       });
       card.querySelector(".down-btn").addEventListener("click", async () => {
         if (idx >= files.length - 1) return;
+        rememberOrder();
         [files[idx + 1], files[idx]] = [files[idx], files[idx + 1]];
         activeTrip.manual_order_locked = true;
         invalidateMerged();
@@ -711,6 +1014,7 @@
       });
       card.querySelector(".del-btn").addEventListener("click", async () => {
         if (!confirm(`确定删除「${f.name}」？删除后需重新导入。`)) return;
+        undo = null;
         const removed = files.splice(idx, 1)[0];
         try {
           await persistState();
@@ -892,6 +1196,7 @@
       sourceCard = null;
 
       if (activeTrip && activeTrip.files && fromIdx >= 0 && fromIdx !== toIdx) {
+        rememberOrder();
         const [moved] = activeTrip.files.splice(fromIdx, 1);
         activeTrip.files.splice(toIdx, 0, moved);
         activeTrip.manual_order_locked = true;
@@ -948,30 +1253,34 @@
 
   function renderArchive() {
     const box = $("archive-list");
-    if (!archivedTrips.length) {
+    const filtered = statistics();
+    if (!filtered.length) {
       box.innerHTML = `<div class="empty-inline">暂无封存记录（点击“结束封存”后将自动生成原版 PDF 与报销明细表归档至此）</div>`;
       return;
     }
     box.innerHTML = "";
-    archivedTrips.forEach((a, idx) => {
+    filtered.forEach(a => {
+      const idx=archivedTrips.indexOf(a);
       const div = document.createElement("div");
       div.className = "arch-item";
       const dr = resolveArchiveDateRange(a);
       const pdfDlName = `${dr.fileTag}_${a.destination}出差_报销发票原版合集.pdf`;
       const csvDlName = `${dr.fileTag}_${a.destination}出差_报销明细.csv`;
       div.innerHTML = `
-        <div style="font-weight:800;font-size:14.5px;">📦 ${esc(a.destination)}出差（已封存）</div>
-        <div class="hero-date-range" style="margin-top:6px;">📅 发票日期：${esc(dr.zh)}（${esc(dr.ymd)}）</div>
-        <div style="font-size:12px;color:#64748b;margin-top:6px;">
+        <div style="font-weight:800;font-size:14.5px;">${esc(a.destination)}出差（已封存）</div>
+        <div class="hero-date-range" style="margin-top:6px;">发票日期：${esc(dr.zh)}（${esc(dr.ymd)}）</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;">
           封存于 ${esc(a.ended_at)} · ${a.file_count} 张发票 · ${a.total_pages} 页 · 报销总额 ¥${(a.reimbursable_amount || 0).toFixed(2)}
         </div>
         <div class="arch-actions">
-          <button class="btn btn-sm btn-secondary prev-arch-btn">👁️ 预览合集</button>
+          <button class="btn btn-sm btn-secondary prev-arch-btn">预览合集</button>
           <button class="btn btn-sm btn-primary dl-pdf-btn">下载原版 PDF</button>
           <button class="btn btn-sm btn-secondary dl-csv-btn">导出报销明细 CSV</button>
+          ${a.report_csv ? '<button class="btn btn-sm btn-secondary report-csv">公司报销单</button>' : ""}
           <button class="btn btn-sm btn-danger-outline rm-arch-btn">删除</button>
         </div>
       `;
+      if (a.report_csv) div.querySelector(".report-csv").onclick=()=>downloadBlob(a.report_csv,a.destination+"报销单.csv","text/csv;charset=utf-8");
       div.querySelector(".prev-arch-btn").addEventListener("click", async () => {
         const bytes = await getArchivePdfBytes(a);
         if (bytes) openPdfPreview(bytes, pdfDlName, pdfDlName);
@@ -988,11 +1297,16 @@
       div.querySelector(".rm-arch-btn").addEventListener("click", async () => {
         if (!confirm("确定删除这条封存记录吗？")) return;
         const removed = archivedTrips.splice(idx, 1)[0];
+        try { await persistState(); }
+        catch {
+          archivedTrips.splice(idx,0,removed);
+          toast("未能保存，归档已保留");
+          return;
+        }
         if (removed && removed.pdf_blob_key) {
           blobCache.delete(removed.pdf_blob_key);
           E.blobDelete(removed.pdf_blob_key).catch(() => {});
         }
-        await persistState();
         renderArchive();
       });
       box.appendChild(div);
@@ -1001,6 +1315,7 @@
 
   // 执行自然语言指令
   async function handleCommand(text) {
+    if (initializing || managing) return toast("正在载入行程，请稍候");
     const parsed = E.parseTripCommand(text);
     if (parsed.action === "end") {
       if (!activeTrip) return toast("当前没有进行中的行程");
@@ -1032,6 +1347,7 @@
       }
       $("cmd-input").value = "";
       renderTrip();
+      window.scrollTo(0,0);
       toast(`已开启行程：${parsed.destination}（${parsed.start_date}）`);
       return;
     }
@@ -1073,7 +1389,8 @@
       if (source === "email" && (archivedHashes.has(hash) || archivedFileNames.has(item.name))) {
         continue;
       }
-      const blobKey = `inv_${hash}`;
+      if (source==="email" && parked.some(t=>t.files.some(f=>f.sha256===hash))) continue;
+      const blobKey = `inv_${activeTrip.id}_${hash}`;
       const extraCtx = buildItemExtraCtx(item);
       const existing = existingByHash.get(hash);
 
@@ -1117,6 +1434,7 @@
 
       await saveBlobData(blobKey, item.buffer);
       const invMeta = E.analyzeInvoiceMeta(extracted.text, item.name, extraCtx);
+      invMeta.number=W.number(extracted.text,item.name);
       const rec = {
         id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: item.name,
@@ -1136,16 +1454,15 @@
 
     if (added > 0 || updated > 0) {
       invalidateMerged();
-      // 新导入/更新发票后始终按行踪轨迹重排，确保油票严格置底、其他按日期轨迹排列
-      activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
-      activeTrip.manual_order_locked = false;
+      undo = null;
+      sortCurrent();
     }
     await persistState();
     renderTrip();
     if (added > 0 && updated > 0) {
       toast(`成功导入 ${added} 张新发票，并补全识别 ${updated} 张已有发票！`);
     } else if (added > 0) {
-      toast(`成功导入 ${added} 张发票并按轨迹排序！`);
+      toast(`成功导入 ${added} 张发票，已保留当前排序规则`);
     } else if (updated > 0) {
       toast(`已自动补全识别 ${updated} 张发票的日期与类型并重新排序！`);
     } else {
@@ -1194,8 +1511,9 @@
       return;
     }
     const check = E.validateInvoicesBeforeMerge(activeTrip.files);
+    const duplicates = duplicateHints().size;
     const issues = check.ok ? "" : check.issues.slice(0, 5).join("\n") + "\n\n";
-    if (!confirm(`${issues}确定结束【${activeTrip.destination}出差】并封存全部 ${activeTrip.files.length} 张票据吗？`)) return;
+    if (!confirm(`${duplicates ? duplicates+" 张疑似重复票据，请核对。\n" : ""}${issues}确定结束【${activeTrip.destination}出差】并封存全部 ${activeTrip.files.length} 张票据吗？`)) return;
 
     const files = activeTrip.files || [];
     const span = computeInvoiceDateSpan(files, activeTrip.start_date);
@@ -1242,6 +1560,8 @@
       pdf_blob_key: pdfBlobKey,
       csv_name: csvName,
       csv_text: csvText,
+      numbers: files.map(f=>f.invoice?.number).filter(Boolean),
+      report_csv: W.report(activeTrip,reportForm),
     });
     activeTrip = null;
     try {
@@ -1252,6 +1572,7 @@
       toast("封存失败，已保留当前行程。请检查可用空间");
       return;
     }
+    undo = null;
     archivedHashes = nextHashes;
     archivedFileNames = nextNames;
     invalidateMerged();
@@ -1263,7 +1584,7 @@
     renderTrip();
     renderArchive();
     sendAppNotification(
-      `📦 ${archivedTrips[0].destination}出差已归档封存`,
+      `${archivedTrips[0].destination}出差已归档封存`,
       `共 ${files.length} 张发票（${totalPages} 页），预计报销 ¥${sum.reimbursable_amount.toFixed(2)}`
     );
     toast("行程已归档封存！可在底部【归档】随时预览或下载原版 PDF");
@@ -1289,7 +1610,7 @@
   let importing = false;
   let archiving = false;
   $("btn-end-trip").addEventListener("click", async () => {
-    if (importing || isSyncingEmail || $("btn-resort").disabled || $("btn-merge-export").disabled || $("btn-preview-merged").disabled) {
+    if (initializing || managing || importing || isSyncingEmail || $("btn-resort").disabled || $("btn-merge-export").disabled || $("btn-preview-merged").disabled) {
       return toast("请等待票据处理完成再封存");
     }
     archiving = true;
@@ -1312,7 +1633,7 @@
     const list = Array.from(e.target.files || []);
     e.target.value = "";
     if (!list.length) return;
-    if (importing || isSyncingEmail || archiving) return toast("票据处理中，请稍后重试");
+    if (busy()) return toast("票据处理中，请稍后重试");
     importing = true;
     try {
       await importFiles(list);
@@ -1357,11 +1678,13 @@
   }
 
   $("btn-resort").addEventListener("click", () =>
-    withBusyButton($("btn-resort"), "🧭 排序中...", async () => {
-      if (!activeTrip || !activeTrip.files.length) return;
+    withBusyButton($("btn-resort"), "排序中...", async () => {
+      dialog.close();
+      if (!activeTrip) return;
+      rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null;
+        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -1389,6 +1712,7 @@
           }
         }
       }
+      activeTrip.rule=null;
       activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
       activeTrip.manual_order_locked = false;
       invalidateMerged();
@@ -1404,8 +1728,9 @@
         toast("请先添加发票再合并");
         return;
       }
+      if (duplicateHints().size && !confirm("发现疑似重复票号，仍要合并全部票据吗？")) return;
       if (!activeTrip.manual_order_locked) {
-        activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+        sortCurrent();
         await persistState();
         renderTrip();
       }
@@ -1417,7 +1742,7 @@
         const go = confirm(`合并前校验发现以下待核对项：\n\n${preview}${more}\n\n点「确定」仍按当前顺序生成合并 PDF；点「取消」返回先修正。`);
         if (!go) return;
       } else {
-        toast(`✅ 校验通过（共 ${check.total} 张，含 ${check.auxCount} 张辅助凭证），正在无损合并...`);
+        toast(`校验通过（共 ${check.total} 张，含 ${check.auxCount} 张辅助凭证），正在无损合并...`);
       }
       try {
         const records = await loadAllTripBuffers(activeTrip.files);
@@ -1426,7 +1751,7 @@
         const name = `${span.fileTag}_${activeTrip.destination}出差_报销发票原版合集.pdf`;
         latestMerged = { bytes, name, totalPages, sizeText: formatBytes(bytes.byteLength) };
         renderMergedReadyCard();
-        toast(`✅ 合并完成（共 ${totalPages} 页），请点下方【下载合并后文件】或【分享】`);
+        toast(`合并完成（共 ${totalPages} 页），请点下方【下载合并后文件】或【分享】`);
       } catch (err) {
         toast(`合并失败：${err.message}`);
       }
@@ -1485,7 +1810,7 @@
     const perm = await Notification.requestPermission();
     updateNotifyStatusUI();
     if (perm === "granted") {
-      await sendAppNotification("✅ 发票助手通知已开启", "有新邮件发票归档或行程封存时，将第一时间提醒你！");
+      await sendAppNotification("发票助手通知已开启", "有新邮件发票归档或行程封存时，将第一时间提醒你！");
       toast("通知权限已开启！");
     } else {
       toast("未获得通知权限");
@@ -1567,13 +1892,16 @@
     $("em-user").value = (acc && acc.username) || "";
     $("em-pass").value = (acc && acc.password) || "";
     $("em-pass").type = "password";
+    $("btn-toggle-pass").textContent = "显示";
     $("em-only-kw").checked = acc ? acc.only_kw !== false : true;
     box.classList.remove("hidden");
   }
 
   function closeEmailEditor() {
     editingEmailId = null;
+    $("em-pass").value = "";
     $("em-pass").type = "password";
+    $("btn-toggle-pass").textContent = "显示";
     $("email-editor-box").classList.add("hidden");
   }
 
@@ -1592,23 +1920,23 @@
       item.innerHTML = `
         <div class="email-acc-top">
           <div>
-            <div class="email-acc-name">🔒 ${esc(maskEmailAddr(acc.username))}</div>
+            <div class="email-acc-name">${esc(maskEmailAddr(acc.username))}</div>
             <div class="email-acc-meta">${esc(acc.host)} · 授权码已隐藏保护 · ${acc.only_kw !== false ? "仅抓取发票邮件" : "扫描全部附件"}</div>
           </div>
-          <label class="chk" style="font-size:12px;font-weight:700;color:#0369a1;flex-shrink:0;">
+          <label class="chk" style="font-size:12px;font-weight:700;color:var(--pine);flex-shrink:0;">
             <input type="checkbox" class="acc-enable-chk" ${acc.enabled !== false ? "checked" : ""} />
             <span>启用</span>
           </label>
         </div>
         <div class="email-acc-actions">
-          <button type="button" class="btn btn-sm btn-secondary acc-test-btn">🔍 测试</button>
-          <button type="button" class="btn btn-sm btn-secondary acc-edit-btn">✏️ 编辑</button>
+          <button type="button" class="btn btn-sm btn-secondary acc-test-btn">测试</button>
+          <button type="button" class="btn btn-sm btn-secondary acc-edit-btn">编辑</button>
           <button type="button" class="btn btn-sm btn-danger-outline acc-del-btn">删除</button>
         </div>
       `;
       item.querySelector(".acc-enable-chk").addEventListener("change", async (e) => {
         accs[idx].enabled = e.target.checked;
-        await E.dbSet("email_cfg", cachedEmailCfg);
+        await W.saveEmail(cachedEmailCfg);
         renderEmailAccounts();
         renderTrip();
         toast(e.target.checked ? "已启用该邮箱同步" : "已暂停该邮箱同步");
@@ -1622,7 +1950,7 @@
               body: JSON.stringify({ imap_host: acc.host, username: acc.username, password: acc.password, test_only: true }),
             });
             const data = await resp.json();
-            toast(data.ok ? `✅ ${maskEmailAddr(acc.username)} 连接成功！` : `❌ ${data.error || "连接失败"}`);
+            toast(data.ok ? `${maskEmailAddr(acc.username)} 连接成功！` : `❌ ${data.error || "连接失败"}`);
           } catch (_) {
             toast("❌ 无法连接测试接口，请检查网络");
           }
@@ -1632,7 +1960,7 @@
       item.querySelector(".acc-del-btn").addEventListener("click", async () => {
         if (!confirm(`确定删除已绑定的邮箱 ${maskEmailAddr(acc.username)} 吗？`)) return;
         accs.splice(idx, 1);
-        await E.dbSet("email_cfg", cachedEmailCfg);
+        await W.saveEmail(cachedEmailCfg);
         closeEmailEditor();
         renderEmailAccounts();
         renderTrip();
@@ -1650,28 +1978,29 @@
   $("btn-toggle-pass").addEventListener("click", () => {
     const inp = $("em-pass");
     inp.type = inp.type === "password" ? "text" : "password";
+    $("btn-toggle-pass").textContent = inp.type === "password" ? "显示" : "隐藏";
   });
   $("em-poll-min").addEventListener("change", async (e) => {
     if (!cachedEmailCfg) cachedEmailCfg = { accounts: [], poll_min: 5 };
     cachedEmailCfg.poll_min = parseInt(e.target.value, 10) || 0;
-    await E.dbSet("email_cfg", cachedEmailCfg);
+    await W.saveEmail(cachedEmailCfg);
     setupAutoEmailPoller();
     renderTrip();
     toast(cachedEmailCfg.poll_min > 0 ? `已设为每 ${cachedEmailCfg.poll_min} 分钟自动扫描` : "已关闭自动刷新（仅手动同步）");
   });
 
   async function syncEmail(silent = false) {
-    if (isSyncingEmail || archiving || importing) return;
+    if (busy() || dialog.open || document.body.classList.contains("is-reordering")) return;
     if (!activeTrip || activeTrip.status !== "active") {
       if (!silent) toast("请先开启处于进行中的出差行程");
       return;
     }
     if (!cachedEmailCfg) {
-      cachedEmailCfg = normalizeEmailCfg(await E.dbGet("email_cfg", null));
+      cachedEmailCfg = normalizeEmailCfg(await W.loadEmail());
     }
     const accounts = getEnabledEmailAccounts();
     if (!accounts.length) {
-      if (!silent) toast("请先在底部【邮箱】添加并启用至少一个邮箱");
+      if (!silent) toast("请先在底部【设置】添加并启用至少一个邮箱");
       return;
     }
     isSyncingEmail = true;
@@ -1680,7 +2009,7 @@
     const origBtnText = syncBtn ? syncBtn.innerHTML : "";
     if (!silent && syncBtn) {
       syncBtn.disabled = true;
-      syncBtn.textContent = "📧 扫描中...";
+      syncBtn.textContent = "扫描中...";
     }
     if (!silent) toast(`正在增量扫描 ${accounts.length} 个邮箱的发票与压缩包附件...`);
     try {
@@ -1689,6 +2018,7 @@
           .filter((f) => f.sha256 && f.invoice && f.invoice.date && f.invoice.category !== "other")
           .map((f) => f.sha256),
         ...archivedHashes,
+        ...parked.flatMap(t=>t.files.map(f=>f.sha256).filter(Boolean)),
       ]);
 
       let totalAdded = 0;
@@ -1775,8 +2105,8 @@
       const errTip = errors.length ? `（部分失败：${errors[0]}）` : "";
       if (totalAdded > 0) {
         const zipNote = totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "";
-        const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按行踪轨迹排好序！${moreTip}${errTip}`;
-        sendAppNotification(`📧 ${activeTrip.destination}出差收到新发票`, msg);
+        const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按当前规则排列。${moreTip}${errTip}`;
+        sendAppNotification(`${activeTrip.destination}出差收到新发票`, msg);
         toast(msg);
       } else if (totalUpdated > 0 && !silent) {
         toast(`已从压缩包/邮件补全识别 ${totalUpdated} 张发票！${moreTip}${errTip}`);
@@ -1820,7 +2150,7 @@
   }
 
   $("btn-test-email").addEventListener("click", () =>
-    withBusyButton($("btn-test-email"), "🔍 测试中...", async () => {
+    withBusyButton($("btn-test-email"), "测试中...", async () => {
       const host = $("em-host").value.trim();
       const username = $("em-user").value.trim();
       const password = $("em-pass").value.trim();
@@ -1835,7 +2165,7 @@
           body: JSON.stringify({ imap_host: host, username, password, test_only: true }),
         });
         const data = await resp.json();
-        toast(data.ok ? `✅ ${data.message || "邮箱连接成功！"}` : `❌ ${data.error || "连接失败"}`);
+        toast(data.ok ? `${data.message || "邮箱连接成功！"}` : `❌ ${data.error || "连接失败"}`);
       } catch (_) {
         toast("❌ 无法连接测试接口，请检查网络");
       }
@@ -1873,12 +2203,12 @@
       });
     }
     cachedEmailCfg.poll_min = parseInt($("em-poll-min").value, 10) || 0;
-    await E.dbSet("email_cfg", cachedEmailCfg);
+    await W.saveEmail(cachedEmailCfg);
     closeEmailEditor();
     renderEmailAccounts();
     setupAutoEmailPoller();
     renderTrip();
-    toast(`✅ 已安全保存并隐藏（当前共 ${cachedEmailCfg.accounts.length} 个邮箱）`);
+    toast(`已安全保存并隐藏（当前共 ${cachedEmailCfg.accounts.length} 个邮箱）`);
   });
 
   $("btn-sync-email").addEventListener("click", () => syncEmail(false));
@@ -1913,12 +2243,22 @@
 
   // 初始化恢复数据
   async function init() {
+    parked = await E.dbGet("parked",[]);
+    templates = await E.dbGet("templates",[]);
+    reportForm = await E.dbGet("report_form", W.defaultForm);
     activeTrip = await E.dbGet("active_trip", null);
     archivedTrips = await E.dbGet("archived_trips", []);
     archivedHashes = new Set((await E.dbGet("archived_hashes", [])) || []);
     archivedFileNames = new Set((await E.dbGet("archived_filenames", [])) || []);
     rebuildArchivedIndex();
-    cachedEmailCfg = normalizeEmailCfg(await E.dbGet("email_cfg", null));
+    try {
+      cachedEmailCfg = normalizeEmailCfg(await W.loadEmail());
+    } catch {
+      cachedEmailCfg = normalizeEmailCfg(null);
+      $("view-email").querySelector(".hint-text").textContent="邮箱配置无法解密，已暂停邮箱操作。请使用原浏览器和 HTTPS。";
+      $("btn-add-email").disabled=true;
+      $("em-poll-min").disabled=true;
+    }
     await migrateLegacyBlobs();
     $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? 5);
     renderEmailAccounts();
@@ -1931,13 +2271,17 @@
     if (activeTrip && activeTrip.files && activeTrip.files.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null;
+        const needRecheck = !f.invoice || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false });
               const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "");
+              if (f.invoice && f.invoice.number === undefined) {
+                f.invoice.number=W.number(extracted.text,f.name);
+                autoFixed++;
+              }
               if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
               else {
                 if (!f.invoice.category_manual && fresh.category && fresh.category !== f.invoice.category) {
@@ -1967,13 +2311,13 @@
         if (f.invoice && f.invoice.category === "fuel") seenFuel = true;
         else if (seenFuel) { fuelMisplaced = true; break; }
       }
-      if (autoFixed > 0 || (fuelMisplaced && !activeTrip.manual_order_locked)) {
-        if (!activeTrip.manual_order_locked) activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files);
+      if (autoFixed > 0 || (fuelMisplaced && !activeTrip.rule && !activeTrip.manual_order_locked)) {
+        sortCurrent();
         await persistState();
         renderTrip();
       }
     }
   }
 
-  init();
+  init().finally(()=>{ initializing=false; });
 })();
