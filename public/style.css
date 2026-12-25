@@ -1349,3 +1349,9 @@ dialog .btn { width:100%; font-size:15px; min-height:46px; }
   font-weight: 600;
 }
 #back-to-invoices:active { background: #cce4d2; }
+
+.evidence { font-size: 13px; line-height: 1.55; margin: 4px 0; }
+.evidence summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.evidence dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 5px 12px; padding: 10px; background: #718a7710; border-radius: 10px; margin: 3px 0 8px; }
+.evidence dt { opacity: .8; }
+.evidence dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; }

@@ -443,13 +443,14 @@
   $("trip-select").onchange = e => switchTrip(e.target.value);
 
   // 对比当前行程、其他未结行程和历史归档。仅提示，不自动删除同号文件。
+  const isAttachment=v=>["hotel_folio","toll_itinerary","taxi_itinerary"].includes(v?.category);
   function duplicateHints() {
     const seen = new Map(), hints = new Map();
     for (const a of archivedTrips) for (const n of a.numbers || []) seen.set(n, a.destination+"归档");
-    for (const t of parked) for (const f of t.files) if (f.invoice?.number) seen.set(f.invoice.number,t.destination+"行程");
+    for (const t of parked) for (const f of t.files) if (!isAttachment(f.invoice) && f.invoice?.number) seen.set(f.invoice.number,t.destination+"行程");
     for (const [i,f] of activeTrip.files.entries()) {
       const n = f.invoice?.number;
-      if (!n) continue;
+      if (!n || isAttachment(f.invoice)) continue;
       if (seen.has(n)) hints.set(f.id,"与"+seen.get(n)+"票号相同，请核对");
       else seen.set(n,"第 "+(i+1)+" 张");
     }
@@ -459,6 +460,21 @@
   const dialog = $("sort-dialog");
   let draft, choices;
   document.querySelectorAll("dialog .close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+  function evidencePanel(inv) {
+    const rows=[
+      ["票号来源",inv.number_manual?"手动核对":inv.number_source],
+      ["关联发票号",inv.reference_number],["文件名票号",inv.file_number!==inv.number && inv.file_number],
+      ["开票日期",inv.issue_date],["购买方",inv.buyer_name],["购方税号",inv.buyer_tax],
+      ["购方地址",inv.buyer_address],["销售方",inv.seller_name],["销方税号",inv.seller_tax],
+      ["销方地址",inv.seller_address],["酒店名称",inv.hotel_name],["住宿地址",inv.hotel_address],
+      ["城市来源",inv.city_source],["入住日期",inv.checkin_date],["离店日期",inv.checkout_date],
+      ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason]
+    ].filter(([,value])=>value);
+    const warning=inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"";
+    if(!rows.length) return warning;
+    return warning+'<details class="evidence"><summary>识别详情与配对依据</summary><dl>'+
+      rows.map(([label,value])=>'<dt>'+label+'</dt><dd>'+esc(value)+'</dd>').join("")+'</dl></details>';
+  }
   function routeCaption(inv) {
     const description=[inv.traj_date,inv.traj_time,inv.traj_place,inv.traj_reason].filter(Boolean).join(" · ");
     return description ? `<small class="route-caption">${esc(description)}</small>` : "";
@@ -467,7 +483,7 @@
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
     ).join("") || "导入发票后可在这里预览。";
   }
 
@@ -892,7 +908,7 @@
     const matches = files.map(f => {
       const inv = f.invoice || {};
       if (category) return (inv.category || "other") === category;
-      return [f.name, inv.number, inv.issue_date, inv.travel_date, inv.city, inv.origin, inv.arrival, route && inv.traj_date, route && inv.traj_place, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
+      return [f.name, inv.number, inv.reference_number, inv.buyer_name, inv.seller_name, inv.buyer_tax, inv.seller_tax, inv.buyer_address, inv.seller_address, inv.hotel_address, inv.hotel_name, inv.order_ref, inv.confirmation, inv.issue_date, inv.travel_date, inv.city, inv.origin, inv.arrival, route && inv.traj_date, route && inv.traj_place, E.CATEGORY_META[inv.category]?.label, inv.date, inv.amount?.toFixed?.(2)]
         .some(value => String(value ?? "").toLowerCase().includes(query));
     });
     listEl.replaceChildren();
@@ -955,6 +971,8 @@
       const amtHtml = typeof inv.amount === "number" ? `<span class="amt-pill">¥${inv.amount.toFixed(2)}</span>` : "";
       const archTag = f.from_archive ? `<span style="font-size:11px;color:var(--muted);">${esc(f.from_archive)}</span>` : "";
 
+      const numberKey=isAttachment(inv)?"reference_number":"number";
+      const numberLabel=isAttachment(inv)?"关联发票号":"发票号码";
       const amtVal = typeof inv.amount === "number" && !Number.isNaN(inv.amount) ? inv.amount.toFixed(2) : "";
       card.innerHTML = `
         <div class="inv-row-top">
@@ -971,8 +989,9 @@
         ${route && inv.date_manual ? '<button class="auto-date">恢复自动日期</button>' : ""}
         ${!route && !inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
         ${hints.has(f.id) ? `<div class="date-note">${esc(hints.get(f.id))}</div>` : ""}
-        <details class="number-edit"><summary>${inv.number ? "票号 "+esc(inv.number) : "补录发票号码"}</summary>
-          <input type="text" aria-label="发票号码" maxlength="32" value="${esc(inv.number)}"></details>
+        ${evidencePanel(inv)}
+        <details class="number-edit"><summary>${inv[numberKey] ? numberLabel+" "+esc(inv[numberKey]) : "补录"+numberLabel}</summary>
+          <input type="text" aria-label="${numberLabel}" maxlength="32" value="${esc(inv[numberKey])}"></details>
         <div class="inv-row-bottom">
           <div class="edit-fields">
             <input class="date-edit" type="date" value="${esc(inv.date || "")}" aria-label="发票日期" />
@@ -990,17 +1009,26 @@
       card.querySelector(".number-edit input").onchange=async e=>{
         const number=e.target.value.trim();
         if(number && !/^([0-9]{10,12}-)?[0-9]{8}$|^[0-9]{20}$/.test(number)) {
-          e.target.value=inv.number||"";
+          e.target.value=inv[numberKey]||"";
           return toast("请输入 8 位或 20 位票号，也可填写代码-8位票号");
         }
-        inv.number=number;
+        if (isAttachment(inv) && number.length===8) {
+          e.target.value=inv[numberKey]||"";
+          return toast("关联主票请填写20位票号或代码和8位票号");
+        }
+        inv[numberKey]=number;
         inv.number_manual=true;
+        sortCurrent();
+        invalidateMerged();
         await persistState();
         renderTrip();
       };
       card.querySelector(".cat-select").addEventListener("change", async (e) => {
         const meta = CAT_OPTS.find((o) => o.value === e.target.value);
+        const before=inv[numberKey]||"";
         files[idx].invoice.category = e.target.value;
+        inv[isAttachment(inv)?"reference_number":"number"]=before;
+        inv[isAttachment(inv)?"number":"reference_number"]="";
         files[idx].invoice.category_manual = true; // 用户手动指定，重新识别时不覆盖
         if (meta) files[idx].invoice.category_label = meta.label;
         // 改类型后自动按轨迹重排（发票在上、水单紧跟），除非用户已手动锁定顺序
@@ -1419,6 +1447,19 @@
   }
 
   function refreshEvidence(inv, fresh) {
+    if (!inv.number_manual) {
+      if (fresh.number || fresh.reference_number || fresh.number_warning || !(inv.number||inv.reference_number)) {
+        const id=fresh.number||fresh.reference_number||"";
+        const aux=isAttachment(inv.category_manual?inv:fresh);
+        inv.number=aux?"":id;
+        inv.reference_number=aux?id:"";
+        inv.number_source=fresh.number_source;
+        inv.number_warning=fresh.number_warning;
+      }
+    }
+    for(const key of ["buyer_name","seller_name","buyer_tax","seller_tax","buyer_address","seller_address","hotel_address","hotel_name","file_number","confirmation","fields_version"]) {
+      if(fresh[key]) inv[key]=fresh[key];
+    }
     if (inv.category?.startsWith("hotel") || fresh.category?.startsWith("hotel")) {
       inv.city=inv.origin=inv.arrival="";
       inv.city_source=fresh.city_source||"";
@@ -1504,7 +1545,7 @@
 
       await saveBlobData(blobKey, item.buffer);
       const invMeta = E.analyzeInvoiceMeta(extracted.text, item.name, extraCtx, activeTrip.destination);
-      invMeta.number=W.number(extracted.text,item.name);
+
       const rec = {
         id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: item.name,
@@ -1630,7 +1671,7 @@
       pdf_blob_key: pdfBlobKey,
       csv_name: csvName,
       csv_text: csvText,
-      numbers: files.map(f=>f.invoice?.number).filter(Boolean),
+      numbers: files.filter(f=>!isAttachment(f.invoice)).map(f=>f.invoice?.number).filter(Boolean),
       report_csv: W.report(activeTrip,reportForm),
     });
     activeTrip = null;
@@ -1770,7 +1811,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
+        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2359,7 +2400,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.number === undefined;
+        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.fields_version !== 44;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2371,11 +2412,7 @@
                 refreshEvidence(f.invoice,fresh);
                 if (JSON.stringify(f.invoice)!==prior) autoFixed++;
               }
-              if (f.invoice && f.invoice.number === undefined) {
-                f.invoice.number=W.number(extracted.text,f.name);
-                autoFixed++;
-              }
-              if (!f.invoice) { f.invoice = {...fresh,number:W.number(extracted.text,f.name)}; autoFixed += 1; }
+              if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
               else {
                 if (!f.invoice.category_manual && fresh.category && fresh.category !== "other" && fresh.category !== f.invoice.category) {
                   f.invoice.category = fresh.category;

@@ -1,7 +1,7 @@
 // 网络优先策略（Network-First）+ 第三方 PDF/ZIP 引擎离线缓存（Cache-First）
-const CACHE_NAME = "invoice-webapp-v43";
+const CACHE_NAME = "invoice-webapp-v44";
 const CDN_CACHE_NAME = "invoice-cdn-v1";
-const ASSETS = ["/", "/index.html", "/style.css?v=43", "/engine.js?v=43", "/city-skyline.js?v=43", "/workspace.js?v=43", "/app.js?v=43", "/manifest.json", "/icon-192.png"];
+const ASSETS = ["/", "/index.html", "/style.css?v=44", "/engine.js?v=44", "/city-skyline.js?v=44", "/workspace.js?v=44", "/app.js?v=44", "/manifest.json", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();

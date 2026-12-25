@@ -32,12 +32,7 @@
   }
 
   function number(text, name) {
-    const raw = String(text || "").replace(/[ \t\u3000]/g, "");
-    const no = raw.match(/发票号码[：:]?(\d{20}|\d{8})(?!\d)/)?.[1]
-      || String(name || "").match(/dzfp[_-](\d{20})(?!\d)/i)?.[1];
-    if (!no) return "";
-    const code = raw.match(/发票代码[：:]?(\d{10,12})(?!\d)/)?.[1];
-    return no.length === 8 && code ? code + "-" + no : no;
+    return E.readNumber(text,name).number;
   }
 
   const columns = {index:"序号",date:"日期",category:"费用类别",number:"发票号码",amount:"报销金额",name:"文件名",note:"备注"};
