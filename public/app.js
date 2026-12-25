@@ -891,6 +891,7 @@
     });
     listEl.replaceChildren();
     listEl.classList.toggle("filtered", !!query);
+    $("back-to-invoices").hidden = !query;
     $("search-status").textContent = query ? `找到 ${matches.filter(Boolean).length} 张 · 合并和封存仍包含全部 ${files.length} 张` : "";
     foldBtn.classList.toggle("hidden", !!query || files.length < 2);
     foldBtn.textContent = isInvoiceListCollapsed ? "展开全部" : "按类别汇总";
@@ -1657,6 +1658,14 @@
   });
 
   $("invoice-search").addEventListener("input", renderTrip);
+  $("back-to-invoices").addEventListener("click", () => {
+    $("invoice-search").value = "";
+    isInvoiceListCollapsed = false;
+    renderTrip();
+    const header = document.querySelector(".list-header");
+    header.focus({ preventScroll: true });
+    header.scrollIntoView({ block: "start" });
+  });
   let importing = false;
   let archiving = false;
   $("btn-end-trip").addEventListener("click", async () => {

@@ -1336,3 +1336,16 @@ dialog .btn { width:100%; font-size:15px; min-height:46px; }
   border-left:3px solid var(--accent); padding-left:8px; margin:6px 0; overflow-wrap:anywhere;
 }
 #order-preview .date-note { color:#98520a; }
+
+.list-header { scroll-margin-top: calc(78px + env(safe-area-inset-top)); }
+#back-to-invoices {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--pine);
+  background: #e6efe5;
+  font-size: 14px;
+  font-weight: 600;
+}
+#back-to-invoices:active { background: #cce4d2; }
