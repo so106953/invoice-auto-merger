@@ -693,10 +693,16 @@
       btn.classList.add("active");
       $(`view-${btn.dataset.view}`).classList.add("active");
       if (btn.dataset.view === "archive") renderArchive();
+      if (btn.dataset.view === "trip" && activeTrip) {
+        $("invoice-search").value = "";
+        isInvoiceListCollapsed = true;
+        renderTrip();
+      }
     });
   });
 
   let isInvoiceListCollapsed = true;
+  let categoryOrigin = null;
 
 
   function formatMdZh(ymd) {
@@ -891,7 +897,10 @@
     });
     listEl.replaceChildren();
     listEl.classList.toggle("filtered", !!query);
+    if (!query) categoryOrigin = null;
     $("back-to-invoices").hidden = !query;
+    $("back-to-invoices").textContent = isInvoiceListCollapsed && files.length > 1
+      ? "← 返回分类汇总" : "← 返回全部发票";
     $("search-status").textContent = query ? `找到 ${matches.filter(Boolean).length} 张 · 合并和封存仍包含全部 ${files.length} 张` : "";
     foldBtn.classList.toggle("hidden", !!query || files.length < 2);
     foldBtn.textContent = isInvoiceListCollapsed ? "展开全部" : "按类别汇总";
@@ -903,11 +912,13 @@
       for (const [key, c] of Object.entries(sum.by_category)) {
         const row = document.createElement("button");
         row.className = "category-row";
+        row.dataset.category = key;
         const excluded = ["hotel_folio", "taxi_itinerary", "toll_itinerary"].includes(key);
         const total = c.missing === c.count ? "待补金额" : "¥" + money(c.amount);
         const pending = !excluded && c.missing && c.missing < c.count ? `（${c.missing} 张待补）` : "";
         row.innerHTML = `<b>${esc(c.label)}</b> ${c.count} 张${pending} <strong>${excluded ? "不计入" : total}</strong> ›`;
         row.onclick = () => {
+          categoryOrigin = { key, top: row.getBoundingClientRect().top };
           search.value = c.label;
           renderTrip();
         };
@@ -1659,9 +1670,17 @@
 
   $("invoice-search").addEventListener("input", renderTrip);
   $("back-to-invoices").addEventListener("click", () => {
+    // 清除筛选时沿用进入前的视图，并把用户选中的分类放回原来的位置。
+    const origin = categoryOrigin;
     $("invoice-search").value = "";
-    isInvoiceListCollapsed = false;
     renderTrip();
+    const row = origin && Array.from($("invoice-list").children)
+      .find(el => el.dataset.category === origin.key);
+    if (row) {
+      row.focus({ preventScroll: true });
+      window.scrollBy(0, row.getBoundingClientRect().top - origin.top);
+      return;
+    }
     const header = document.querySelector(".list-header");
     header.focus({ preventScroll: true });
     header.scrollIntoView({ block: "start" });
