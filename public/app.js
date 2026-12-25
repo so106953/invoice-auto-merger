@@ -1770,7 +1770,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?41:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
+        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2359,7 +2359,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?41:38) || f.invoice.number === undefined;
+        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {

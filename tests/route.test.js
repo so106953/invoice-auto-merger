@@ -122,3 +122,15 @@ test("绍兴销方与浙江行程相符，注明来源，水单仍按入住日�
   W.sort([hotel,stay],null,"浙江");
   assert.equal(hotel.invoice.traj_place,"宁波");
 });
+
+test("水单标题品牌在前、商圈中英混排时直接提取城市，优先于销方",()=>{
+  const hotel=doc("酒店发票","住宿服务 销售方名称：苏州某公司 开票日期：2026-11-05 房费合计：300.00");
+  const stay=doc("结账单","全 季 绍 兴 某区 A广场酒店 结账单 入住日期：2026-11-01 离店日期：2026-11-05 房费合计：300.00");
+  W.sort([hotel,stay],null,"绍兴");
+  assert.equal(stay.invoice.city_source,"水单酒店名称");
+  assert.equal(stay.invoice.city,"绍兴");
+  assert.equal(hotel.invoice.traj_place,"绍兴");
+  assert.equal(hotel.invoice.route_review,undefined);
+  assert.equal(hotel.invoice.traj_date,"2026-11-01");
+  assert.equal(doc("水单","结账单 入住日期：2026-11-01 购买方名称：全季苏州某酒店").invoice.city,"");
+});

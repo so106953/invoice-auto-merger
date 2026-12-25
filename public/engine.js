@@ -421,6 +421,15 @@
     if (named) return {city:named,city_source:"酒店名称"};
     // 不扫描购方段落、文件名和压缩包名。仅接受直接紧邻酒店标识的城市。
     const safe=text.split(/购买方|购方|发票抬头|客户名称|单位名称|付款单位|销售方|销方/)[0];
+    // 水单抬头常为“品牌 + 城市 + 区域/商圈 + 酒店”，只在店名内找城市。
+    if (folio) {
+      const matches=new Set();
+      for (const m of safe.matchAll(/(?:全季|汉庭|亚朵|如家|桔子|维也纳|锦江之星|丽枫|希尔顿|万豪|喜来登|香格里拉|格林豪泰)(?:酒店)?[（(·-]?([\u4e00-\u9fa5A-Za-z0-9·-]{2,32}?)(?:酒店|宾馆|店[）)])/g)) {
+        const area=locationOf(m[1]);
+        if (area && !regions[area]) matches.add(area);
+      }
+      if (matches.size===1) return {city:[...matches][0],city_source:"水单酒店名称"};
+    }
     const found=cities.filter(c=>["酒店","全季","亚朵","如家","汉庭","宾馆","大酒店"].some(tag=>safe.includes(c+tag)||safe.includes(c+"市"+tag)));
     if (found.length===1) return {city:found[0],city_source:"酒店名称"};
     const address=folio && text.match(/(?:^|电话[0-9-]+)地址:(.{2,40})/);
@@ -496,7 +505,7 @@
       location.folio_hint=cities.find(c=>file===c+"水单" || file===c+"酒店水单") || "";
     }
     const order = own.match(/(?:订单号|行程编号|订单编号|预订号|确认号):?([A-Za-z0-9-]{5,40})/)?.[1] || "";
-    return { route_version:hotel?41:38, issue_date:issue.date || "", travel_date:travel.date || "",
+    return { route_version:hotel?43:38, issue_date:issue.date || "", travel_date:travel.date || "",
       travel_time:travel.time || (separateTime ? pad2(+separateTime[1])+":"+separateTime[2] : ""),
       travel_end:events.at(-1)?.date || "", origin:hotel?"":origin, arrival:hotel?"":arrival, ...location, order_ref:order };
   }
