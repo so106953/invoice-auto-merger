@@ -386,6 +386,51 @@
   }
 
   // 开票日仅作凭证信息。轨迹使用独立的出行/入住时间，不回写票面日期。
+  // 酒店只使用住宿相关证据。省级目的地与下属城市允许匹配。
+  const regions = {
+    浙江:"杭州 宁波 温州 绍兴 嘉兴 金华 义乌 湖州 台州 衢州 丽水 舟山 海宁 慈溪 余姚 乐清 永康 诸暨",
+    江苏:"南京 苏州 昆山 无锡 常州 南通 扬州 徐州 镇江 泰州 盐城 淮安 宿迁 连云港 常熟 张家港 太仓 江阴",
+    广东:"广州 深圳 东莞 佛山 珠海 中山 惠州",四川:"成都",湖北:"武汉",陕西:"西安",福建:"福州 厦门",
+    山东:"济南 青岛 烟台 威海",湖南:"长沙",河南:"郑州",安徽:"合肥 芜湖",辽宁:"沈阳 大连",吉林:"长春",
+    黑龙江:"哈尔滨",山西:"太原",河北:"石家庄",内蒙古:"呼和浩特",云南:"昆明",贵州:"贵阳",海南:"海口 三亚",
+    广西:"南宁",江西:"南昌",甘肃:"兰州",宁夏:"银川",青海:"西宁",新疆:"乌鲁木齐",西藏:"拉萨",台湾:"台北"
+  };
+  const province = new Map(Object.entries(regions).flatMap(([p,list])=>list.split(" ").map(c=>[c,p])));
+  const cities = [...province.keys(),"北京","上海","天津","重庆","香港","澳门"].sort((a,b)=>b.length-a.length);
+  function locationOf(value) {
+    const s=String(value||"").trim().replace(/^(中国|中华人民共和国)/,"");
+    const region=Object.keys(regions).find(p=>s.startsWith(p));
+    const rest=region?s.slice(region.length).replace(/^(省|壮族自治区|回族自治区|维吾尔自治区|自治区)/,""):s;
+    return cities.find(c=>rest.startsWith(c)) || rest.match(/^([\u4e00-\u9fa5]{2,6}?)市/)?.[1] || region || "";
+  }
+  function compareLocations(a,b) {
+    if (!a || !b) return null;
+    if (a===b) return true;
+    if (regions[a] || regions[b]) {
+      const area=c=>regions[c]||["北京","上海","天津","重庆"].includes(c)?c:province.get(c);
+      return area(a)&&area(b)?area(a)===area(b):null;
+    }
+    return false;
+  }
+  function lodging(text,folio) {
+    const explicit=text.match(/(?:住宿城市|入住城市|酒店城市|酒店地址|住宿地址|门店地址|宾馆地址|酒店所在地):?([^|]{2,40})/);
+    const city=locationOf(explicit?.[1]);
+    if (city) return {city,city_source:"住宿信息"};
+    const label=text.match(/(?:酒店名称|宾馆名称|门店名称|入住酒店|酒店名):?(.{2,40})/);
+    const named=locationOf(label?.[1]);
+    if (named) return {city:named,city_source:"酒店名称"};
+    // 不扫描购方段落、文件名和压缩包名。仅接受直接紧邻酒店标识的城市。
+    const safe=text.split(/购买方|购方|发票抬头|客户名称|单位名称|付款单位|销售方|销方/)[0];
+    const found=cities.filter(c=>["酒店","全季","亚朵","如家","汉庭","宾馆","大酒店"].some(tag=>safe.includes(c+tag)||safe.includes(c+"市"+tag)));
+    if (found.length===1) return {city:found[0],city_source:"酒店名称"};
+    const address=folio && text.match(/(?:^|电话[0-9-]+)地址:(.{2,40})/);
+    const stay=locationOf(address?.[1]);
+    if (stay) return {city:stay,city_source:"水单地址"};
+    const seller=text.match(/(?:销售方|销方|卖方)(?:信息)?(?:地址(?:、电话)?|名称):?(.{2,40})/);
+    const sellerCity=locationOf(seller?.[1]);
+    return sellerCity?{city:sellerCity,city_source:"销方线索"}:{city:"",city_source:""};
+  }
+
   function routeEvidence(text, filename, category, destination) {
     const compact = String(text || "")
       .replace(/(\d{4}[年./-]\d{1,2}[月./-]\d{1,2})\s+(\d:\d{2})/g,"$1T0$2")
@@ -438,12 +483,16 @@
     const origin = field(/(?:出发城市|出发地|出发站|发站|始发站|上车地点|起点|入口站):?([\u4e00-\u9fa5]{2,20})/) || cityOf(arrow?.[1]?.replace(/^.*(?:客票|火车票|高铁票|行程单|航班|高铁|机票)/,""));
     const arrival = field(/(?:目的地|到达城市|到达地|到达站|到站|终点|下车地点|出口站):?([\u4e00-\u9fa5]{2,20})/) || cityOf(arrow?.[2]);
     const specified = field(/(?:所在城市|出行城市|住宿城市|用车城市|城市):?([\u4e00-\u9fa5]{2,15})/);
-    const city = specified || cityNames.find(k=>(!origin && !arrival && file.includes(k)) ||
-      (category.startsWith("hotel") && [k+"市",k+"酒店",k+"全季",k+"亚朵",k+"如家",k+"汉庭"].some(tag=>compact.includes(tag)))) || "";
+    const hotel=category.startsWith("hotel");
+    const location=hotel?lodging(compact,category==="hotel_folio"):
+      {city:specified || cityNames.find(k=>!origin && !arrival && file.includes(k)) || ""};
+    if (category==="hotel_folio" && !location.city) {
+      location.folio_hint=cities.find(c=>file===c+"水单" || file===c+"酒店水单") || "";
+    }
     const order = own.match(/(?:订单号|行程编号|订单编号|预订号|确认号):?([A-Za-z0-9-]{5,40})/)?.[1] || "";
-    return { route_version:38, issue_date:issue.date || "", travel_date:travel.date || "",
+    return { route_version:hotel?41:38, issue_date:issue.date || "", travel_date:travel.date || "",
       travel_time:travel.time || (separateTime ? pad2(+separateTime[1])+":"+separateTime[2] : ""),
-      travel_end:events.at(-1)?.date || "", origin, arrival, city, order_ref:order };
+      travel_end:events.at(-1)?.date || "", origin:hotel?"":origin, arrival:hotel?"":arrival, ...location, order_ref:order };
   }
 
   function dayDiff(a,b) {
@@ -460,9 +509,9 @@
         const a=parent.invoice;
         const sameOrder=a.order_ref && a.order_ref===b.order_ref;
         if (a.order_ref && b.order_ref && !sameOrder) continue;
-        const placeA=a.city, placeB=b.city;
+        const placeA=a.city_source==="销方线索"?"":a.city, placeB=b.city_source==="销方线索"?"":b.city||b.folio_hint;
         const sameCity=placeA && placeA===placeB;
-        if (!sameOrder && placeA && placeB && !sameCity) continue;
+        if (!sameOrder && placeA && placeB && !sameCity && (!hotel || compareLocations(placeA,placeB)===false)) continue;
         const archive=parent.from_archive && parent.from_archive===child.from_archive;
         const amount=a.amount>0 && b.amount>0 && Math.abs(a.amount-b.amount)<0.01;
         const name=hotel && a.hotel_key && b.hotel_key &&
@@ -492,6 +541,9 @@
       const v=item.invoice ||= {category:"other",date:"",time:"",amount:null};
       for (const key of ["traj_date","traj_time","traj_reason","traj_place","route_review","paired_date"]) delete v[key];
       const cat=v.category || "other";
+      if (cat.startsWith("hotel") && v.route_version===38) {
+        v.city=v.origin=v.arrival="";
+      }
       if (!groups.has(cat)) groups.set(cat,[]);
       groups.get(cat).push(item);
     }
@@ -528,12 +580,18 @@
         else if (v.travel_date) reason="实际出行日期";
       }
       const origin=event.origin||v.origin, arrival=event.arrival||v.arrival;
-      const city=v.city||child?.city;
-      const place=origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
+      const trusted=x=>x?.city_source==="销方线索"?"":x?.city;
+      const city=hotel?trusted(child)||trusted(v):v.city||child?.city;
+      const place=hotel?city||"":origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
       const going=dest && arrival?.startsWith(dest) && (origin || v.category==="train") && !origin?.startsWith(dest);
       const returning=dest && origin?.startsWith(dest) && arrival && !arrival.startsWith(dest);
       const leg=going?"到达目的地":returning?"离开目的地":"";
-      if (dest && hotel && city && !dest.includes(city) && !city.includes(dest)) v.route_review="住宿城市与目的地不同，请核对";
+      if (hotel && !city && !v.route_review) v.route_review=v.city_source==="销方线索"?"住宿城市待确认（销方所在地："+v.city+"）":"住宿城市待确认";
+      else if (hotel && city && dest) {
+        const match=compareLocations(locationOf(dest),city);
+        if (match===false) v.route_review="住宿城市（"+city+"）与目的地（"+dest+"）不同，请核对";
+        else if (match===null) v.route_review="住宿城市与目的地的对应关系待确认";
+      }
       if (!date) v.route_review="日期待补";
       else if (reason==="PDF元数据日期") v.route_review="仅找到文件创建日期，请核对";
       const members=[primary,...children];

@@ -1419,7 +1419,15 @@
   }
 
   function refreshEvidence(inv, fresh) {
+    if (inv.category?.startsWith("hotel") || fresh.category?.startsWith("hotel")) {
+      inv.city=inv.origin=inv.arrival="";
+      inv.city_source=fresh.city_source||"";
+      inv.folio_hint=fresh.folio_hint||"";
+      delete inv.route_review;
+      delete inv.traj_place;
+    }
     for (const key of ["issue_date","travel_date","travel_time","travel_end","city","origin","arrival","order_ref","checkin_date","checkout_date","hotel_key","route_version"]) {
+      if (inv.category?.startsWith("hotel") && !fresh.category?.startsWith("hotel") && ["city","origin","arrival"].includes(key)) continue;
       if (fresh[key]) inv[key]=fresh[key];
     }
     if (!inv.date_manual && (fresh.issue_date || fresh.travel_date)) {
@@ -1762,7 +1770,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== 38 || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
+        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?41:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2350,7 +2358,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== 38 || f.invoice.number === undefined;
+        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?41:38) || f.invoice.number === undefined;
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {

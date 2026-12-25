@@ -66,3 +66,35 @@ test("铁路票无日期标签时区分乘车时间和补开发票时间",()=>{
   assert.equal(ticket.invoice.issue_date,"2026-12-09");
   assert.equal(ticket.invoice.traj_place,"北京 → 上海");
 });
+
+test("购方名称、地址和文件名不能作为住宿城市",()=>{
+  const hotel=doc("dzfp_苏州某公司_20261225.pdf","酒店发票 购买方名称：苏州某公司 购买方地址：苏州市工业园区 开票日期：2026-12-25 房费合计：1316.00");
+  W.sort([hotel],null,"浙江");
+  assert.equal(hotel.invoice.city,"");
+  assert.equal(hotel.invoice.traj_place,"");
+  assert.match(hotel.invoice.route_review,/住宿城市待确认/);
+  const stay=doc("结账单","酒店水单 酒店地址：浙江省杭州市西湖区 入住日期：2026-12-21 离店日期：2026-12-25 房费合计：1316.00");
+  W.sort([stay,hotel],null,"浙江");
+  assert.equal(hotel.invoice.traj_place,"杭州");
+  assert.equal(hotel.invoice.traj_date,"2026-12-21");
+  assert.equal(hotel.invoice.route_review,undefined);
+  W.sort([stay,hotel],null,"江苏省");
+  assert.match(hotel.invoice.route_review,/杭州.*江苏/);
+});
+test("销方注册地只作线索，水单城市优先",()=>{
+  const hotel=doc("酒店发票","住宿服务 销售方名称：苏州某公司 开票日期：2026-12-25 房费合计：300.00");
+  const stay=doc("水单","入住日期：2026-12-21 住宿城市：宁波市 房费合计：300.00");
+  W.sort([hotel],null,"浙江");
+  assert.match(hotel.invoice.route_review,/待确认/);
+  W.sort([hotel,stay],null,"浙江省");
+  assert.equal(hotel.invoice.traj_place,"宁波");
+  assert.equal(hotel.invoice.route_review,undefined);
+});
+test("旧版猜出的城市失效，保留手工日期",()=>{
+  const hotel=doc("酒店","酒店发票 开票日期：2026-12-25");
+  Object.assign(hotel.invoice,{city:"苏州",route_version:38,date_manual:true,date:"2026-12-21"});
+  W.sort([hotel],null,"浙江");
+  assert.equal(hotel.invoice.traj_date,"2026-12-21");
+  assert.equal(hotel.invoice.traj_place,"");
+  assert.match(hotel.invoice.route_review,/待确认/);
+});
