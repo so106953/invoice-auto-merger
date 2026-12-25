@@ -2351,6 +2351,7 @@
     renderEmailAccounts();
     updateNotifyStatusUI();
     setupAutoEmailPoller();
+    if (activeTrip?.files?.length) E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
     renderTrip();
     renderArchive();
 

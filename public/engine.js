@@ -431,6 +431,11 @@
     return sellerCity?{city:sellerCity,city_source:"销方线索"}:{city:"",city_source:""};
   }
 
+  // PDF 表头经常与地名粘连。读取新票、重排缓存记录时共用同一过滤规则。
+  function cleanPlace(value) {
+    return String(value||"").split(/交易|通行时间|通行日期|通行费|收费金额|车牌|车型|支付方式|订单号|开票日期|票据编号/)[0].trim();
+  }
+
   function routeEvidence(text, filename, category, destination) {
     const compact = String(text || "")
       .replace(/(\d{4}[年./-]\d{1,2}[月./-]\d{1,2})\s+(\d:\d{2})/g,"$1T0$2")
@@ -469,6 +474,7 @@
     const cityNames = [...(globalScope.CitySkyline?.cityNames || []), String(destination||"").replace(/市$/,"")]
       .filter(Boolean).sort((a,b)=>b.length-a.length);
     function cityOf(place) {
+      place=cleanPlace(place);
       if (!place) return "";
       return cityNames.find(k=>place.startsWith(k)) ||
         place.match(/^([\u4e00-\u9fa5]{2,6}?)市/)?.[1] ||
@@ -544,6 +550,10 @@
       if (cat.startsWith("hotel") && v.route_version===38) {
         v.city=v.origin=v.arrival="";
       }
+      if (cat==="toll" || cat==="toll_itinerary") {
+        v.origin=cleanPlace(v.origin);
+        v.arrival=cleanPlace(v.arrival);
+      }
       if (!groups.has(cat)) groups.set(cat,[]);
       groups.get(cat).push(item);
     }
@@ -557,6 +567,14 @@
         paired.set(parent,children);
       }
       for (const c of loose) c.invoice.route_review="未能唯一匹配主票，请核对";
+    }
+    const tolls=[...items("toll"),...items("toll_itinerary")].map(f=>f.invoice);
+    function sellerMatches(city,day,end) {
+      const target=locationOf(dest);
+      if (target) return compareLocations(target,city)===true;
+      // 目的地不明确时，需要入住和退房两天的通行记录同时佐证。
+      return day && end && tolls.some(t=>(t.travel_date||t.date)===day && compareLocations(locationOf(t.arrival),city)===true)
+        && tolls.some(t=>(t.travel_date||t.date)===end && compareLocations(locationOf(t.origin),city)===true);
     }
     const units=[];
     for (const primary of files) {
@@ -582,11 +600,13 @@
       const origin=event.origin||v.origin, arrival=event.arrival||v.arrival;
       const trusted=x=>x?.city_source==="销方线索"?"":x?.city;
       const city=hotel?trusted(child)||trusted(v):v.city||child?.city;
-      const place=hotel?city||"":origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
+      const seller=hotel && !city && v.city_source==="销方线索" && v.city;
+      const inferred=seller && sellerMatches(seller,ci,child?.checkout_date||v.checkout_date||v.issue_date);
+      const place=hotel?(city || (inferred?seller+"（据销方推断）":"")):origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
       const going=dest && arrival?.startsWith(dest) && (origin || v.category==="train") && !origin?.startsWith(dest);
       const returning=dest && origin?.startsWith(dest) && arrival && !arrival.startsWith(dest);
       const leg=going?"到达目的地":returning?"离开目的地":"";
-      if (hotel && !city && !v.route_review) v.route_review=v.city_source==="销方线索"?"住宿城市待确认（销方所在地："+v.city+"）":"住宿城市待确认";
+      if (hotel && !city && !inferred && !v.route_review) v.route_review=v.city_source==="销方线索"?"住宿城市待确认（销方所在地："+v.city+"）":"住宿城市待确认";
       else if (hotel && city && dest) {
         const match=compareLocations(locationOf(dest),city);
         if (match===false) v.route_review="住宿城市（"+city+"）与目的地（"+dest+"）不同，请核对";

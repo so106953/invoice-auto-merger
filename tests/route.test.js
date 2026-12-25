@@ -98,3 +98,27 @@ test("旧版猜出的城市失效，保留手工日期",()=>{
   assert.equal(hotel.invoice.traj_place,"");
   assert.match(hotel.invoice.route_review,/待确认/);
 });
+
+test("绍兴销方与浙江行程相符，注明来源，水单仍按入住日随主票",()=>{
+  const hotel=doc("dzfp_苏州某公司.pdf","酒店发票 购买方名称：苏州某公司 销售方名称：绍兴某酒店有限公司 开票日期：2026-12-25 房费合计：1316.00");
+  const stay=doc("结账单","酒店水单 入住日期：2026-12-21 离店日期：2026-12-25 房费合计：1316.00");
+  const go=doc("通行费","高速通行费 入口站：江苏 出口站：浙江 通行时间：2026-12-21 09:37");
+  const back=doc("高速通行费行程单","高速通行费行程单 入口站：浙江 出口站：交易时间：2026-12-25 17:43");
+  assert.equal(back.invoice.arrival,"");
+  back.invoice.arrival="交易";
+  for(const dest of ["浙江","绍兴市","浙江省绍兴市",""]){
+    const rows=W.sort([back,stay,go,hotel],null,dest);
+    assert.deepEqual(rows,[go,hotel,stay,back]);
+    assert.equal(hotel.invoice.traj_place,"绍兴（据销方推断）");
+    assert.equal(stay.invoice.traj_place,hotel.invoice.traj_place);
+    assert.equal(hotel.invoice.route_review,undefined);
+    assert.equal(hotel.invoice.traj_date,"2026-12-21");
+    assert.equal(back.invoice.traj_place,"浙江");
+    assert.equal(back.invoice.traj_time,"17:43");
+  }
+  W.sort([hotel,stay],null,"杭州");
+  assert.match(hotel.invoice.route_review,/待确认/);
+  stay.invoice.city="宁波";
+  W.sort([hotel,stay],null,"浙江");
+  assert.equal(hotel.invoice.traj_place,"宁波");
+});
