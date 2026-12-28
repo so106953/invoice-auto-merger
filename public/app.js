@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=47";
+        "/vendor/pdf.worker.min.js?v=48";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -310,7 +310,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=47";
+            "/vendor/pdf.worker.min.js?v=48";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -2152,7 +2152,7 @@
       let totalUpdated = 0;
       let totalZips = 0;
       let totalSkipped = 0;
-      let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0;
+      let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0, totalDirect = 0;
       let anyHasMore = false;
       const errors = [];
 
@@ -2187,8 +2187,6 @@
           if (data.has_more) anyHasMore = true;
 
           const files = data.files || [];
-          if (!files.length) continue;
-
           const entries = [];
           for (const f of files) {
             const bin = atob(f.base64);
@@ -2217,6 +2215,21 @@
               mail_date: f.mail_date || "",
             });
           }
+          // Cloud connectivity may fail even though the phone can reach the mainland provider.
+          // Preserve normal attachments and download allowlisted failed links directly on this device.
+          const candidates = Array.isArray(data.client_links) ? data.client_links.slice(0, 16) : [];
+          for (const candidate of candidates) {
+            try {
+              if (!silent) toast("云端下载失败，正在尝试本机直连发票平台…");
+              const direct = await E.downloadInvoiceInBrowser(candidate);
+              entries.push(...direct.entries);
+              totalLinked++; totalDirect++;
+              if (direct.kind === "zip") totalZips++;
+              if (candidate.reason === "deferred") totalLinkDeferred = Math.max(0, totalLinkDeferred - 1);
+              else totalLinkFailed = Math.max(0, totalLinkFailed - 1);
+            } catch (_) { /* Keep the original failure count; normal attachments still import. */ }
+          }
+          if (!entries.length) continue;
           const res = await addPdfBuffers(entries, "email");
           totalAdded += res ? res.added : 0;
           totalUpdated += res ? res.updated : 0;
@@ -2233,10 +2246,10 @@
       renderTrip();
 
       const moreTip = anyHasMore ? "（附件较多，再点一次「同步邮箱」可继续拉取剩余批次）" : "";
-      const linkTip = (totalLinkFailed ? `（${totalLinkFailed} 个发票链接未取得有效文件，可能过期，请核对邮件）` : "") + (totalLinkDeferred ? `（${totalLinkDeferred} 个链接暂未下载）` : "");
+      const linkTip = (totalLinkFailed ? `（${totalLinkFailed} 个发票链接云端和本机均未取得有效文件，请核对网络或邮件）` : "") + (totalLinkDeferred ? `（${totalLinkDeferred} 个链接暂未下载）` : "");
       const errTip = (errors.length ? `（部分失败：${errors[0]}）` : "") + linkTip;
       if (totalAdded > 0) {
-        const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接）` : "");
+        const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接${totalDirect ? "·本机直连" : ""}）` : "");
         const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按当前规则排列。${moreTip}${errTip}`;
         sendAppNotification(`${activeTrip.destination}出差收到新发票`, msg);
         toast(msg);

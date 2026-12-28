@@ -34,3 +34,22 @@ test("一份损坏文件不能产出不完整的合集", async t => {
     { name: "正常.pdf", buffer: true }, { name: "损坏.pdf", buffer: false }
   ]), /损坏.pdf/);
 });
+
+test("邮件直连仅允许已知开票域名与下载路径", () => {
+  assert.deepEqual(engine.trustedInvoiceDownload('https://i.kunlunjyk.com/p/sample.zip'), {name:'sample.zip',url:'https://i.kunlunjyk.com/zip/sample.zip'});
+  for (const url of ['http://i.kunlunjyk.com/p/a.zip','https://i.kunlunjyk.com.evil.test/p/a.zip','https://i.kunlunjyk.com@evil.test/p/a.zip','https://i.kunlunjyk.com/p/a.zip?x=y','https://i.kunlunjyk.com/p/../a.zip','https://i.kunlunjyk.com:444/p/a.zip']) assert.throws(()=>engine.trustedInvoiceDownload(url));
+});
+
+test("云端失败后本机解压原PDF，保留单票邮件信息且不传凭据", async t => {
+  global.JSZip=require('../public/vendor/jszip.min.js');t.after(()=>delete global.JSZip);
+  const data=Buffer.from('%PDF-1.4\nSynthetic test PDF bytes unchanged\n%%EOF\n');
+  const zip=new global.JSZip();zip.file('test.pdf',data);zip.file('test.xml','<invoice>synthetic</invoice>');
+  const bytes=await zip.generateAsync({type:'uint8array'});
+  const got=await engine.downloadInvoiceInBrowser({url:'https://i.kunlunjyk.com/p/sample.zip',mail_body:'来源：中国石油加油发票',subject:'发票',mail_date:'2026-12-28'},async (url,opts)=>{
+    assert.equal(url,'https://i.kunlunjyk.com/zip/sample.zip');assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');assert.equal(opts.referrerPolicy,'no-referrer');
+    return new Response(bytes,{status:200});
+  });
+  assert.equal(got.entries.length,1);assert.deepEqual(Buffer.from(got.entries[0].buffer),data);assert.match(got.entries[0].mail_body,/正文链接单票/);
+  await assert.rejects(engine.downloadInvoiceInBrowser({url:'https://i.kunlunjyk.com/p/sample.zip'},async()=>new Response('not an invoice',{status:200})),/没有可用/);
+  await assert.rejects(engine.downloadInvoiceInBrowser({url:'https://i.kunlunjyk.com/p/sample.zip'},async()=>new Response(bytes,{headers:{'content-length':String(21*1024*1024)}})),/太大/);
+});

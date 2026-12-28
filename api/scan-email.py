@@ -234,6 +234,17 @@ def _download_invoice_link(url, deadline):
         conn.close()
 
 
+def _queue_client_link(url, msg, subject, sender, mail_body, state, reason):
+    # Only return the caller's own allowlisted invoice URL, in the authenticated IMAP scan response.
+    # Never print the URL or send mailbox credentials to the invoice provider.
+    candidates = state.setdefault("client_links", [])
+    if len(candidates) >= MAX_LINKS_PER_SCAN or not _validated_invoice_link(url):
+        return
+    source = " 来源：中国石油加油发票" if re.search(r"@petrochina\.com(?:\.cn)?(?:[>\s]|$)", sender, re.I) else ""
+    candidates.append({"url": url, "subject": subject[:300], "mail_body": (mail_body + source)[:1400],
+                       "mail_date": _normalize_mail_date(str(msg.get("Date") or "")), "reason": reason})
+
+
 def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state):
     for part in msg.walk():
         if part.get_content_maintype() == "multipart":
@@ -258,6 +269,7 @@ def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state)
             link_state["deadline"] = time.monotonic() + MAX_LINK_SECONDS
         if link_state["attempts"] >= MAX_LINKS_PER_SCAN or time.monotonic() >= link_state["deadline"]:
             link_state["deferred"] += 1
+            _queue_client_link(url, msg, subject, sender, mail_body, link_state, "deferred")
             continue
         link_state["attempts"] += 1
         try:
@@ -268,6 +280,7 @@ def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state)
             failures = link_state.setdefault("failures", {})
             failures[reason] = failures.get(reason, 0) + 1
             link_state["failed"] += 1
+            _queue_client_link(url, msg, subject, sender, mail_body, link_state, "failed")
             continue
         link_state["downloaded"] += 1
         yield _safe_basename(urlsplit(url).path), payload, True
@@ -446,6 +459,7 @@ class handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store, private")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -598,6 +612,7 @@ class handler(BaseHTTPRequestHandler):
                     "links_failed": link_state["failed"],
                     "links_deferred": link_state["deferred"],
                     "link_failures": link_state.get("failures", {}),
+                    "client_links": link_state.get("client_links", []),
                 }
             )
         except Exception as exc:

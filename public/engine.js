@@ -1251,7 +1251,7 @@
     return `${y}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
   }
 
-  async function extractPdfsFromZipBuffer(arrayBuffer, archiveName, depth = 0) {
+  async function extractPdfsFromZipBuffer(arrayBuffer, archiveName, depth = 0, strictBudget = null) {
     if (!globalScope.JSZip || depth > 3) return [];
     const out = [];
     const metaByStem = new Map();
@@ -1260,6 +1260,17 @@
     const pendingPdfs = [];
     const zip = await globalScope.JSZip.loadAsync(arrayBuffer, { decodeFileName: decodeZipEntryName });
     const entries = Object.values(zip.files);
+    if (strictBudget) {
+      // Bound automatic email extraction before inflating any entries.
+      strictBudget.entries -= entries.length;
+      if (strictBudget.entries < 0) throw new Error("压缩包文件过多");
+      for (const entry of entries) {
+        if (entry.dir) continue;
+        const size = entry._data?.uncompressedSize;
+        if (!Number.isSafeInteger(size) || size < 0 || size > strictBudget.bytes) throw new Error("压缩包解压大小超限");
+        strictBudget.bytes -= size;
+      }
+    }
     for (const entry of entries) {
       if (entry.dir) continue;
       const norm = String(entry.name || "").replace(/\\/g, "/");
@@ -1294,7 +1305,7 @@
         const innerBuf = await entry.async("arraybuffer");
         const magic = detectFileMagic(innerBuf);
         if (magic === "zip" || lower.endsWith(".zip")) {
-          const nested = await extractPdfsFromZipBuffer(innerBuf, base, depth + 1);
+          const nested = await extractPdfsFromZipBuffer(innerBuf, base, depth + 1, strictBudget);
           out.push(...nested);
         } else if (magic === "pdf") {
           const pdfName = lower.endsWith(".pdf") ? base : `${base}.pdf`;
@@ -1331,6 +1342,50 @@
     return out;
   }
 
+  // The original /p/ link is a preview, so construct only the verified same-origin ZIP endpoint.
+  function trustedInvoiceDownload(url) {
+    const match = /^https:\/\/i\.kunlunjyk\.com\/p\/([A-Za-z0-9_-]{1,200}\.(?:zip|pdf))$/i.exec(String(url || ""));
+    if (!match) throw new Error("非受信任的发票链接");
+    const name = match[1];
+    return { name, url: "https://i.kunlunjyk.com/" + (/\.zip$/i.test(name) ? "zip/" : "p/") + name };
+  }
+
+  async function downloadInvoiceInBrowser(candidate, fetchImpl = globalScope.fetch.bind(globalScope)) {
+    const target = trustedInvoiceDownload(candidate?.url);
+    const limit = 20 * 1024 * 1024;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const response = await fetchImpl(target.url, { method: "GET", mode: "cors", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal: ctrl.signal });
+      if (!response.ok) throw new Error("下载失败");
+      const length = Number(response.headers?.get("content-length"));
+      if (length > limit) throw new Error("发票文件太大");
+      let buffer;
+      if (response.body?.getReader) {
+        const reader = response.body.getReader(), chunks = []; let size = 0;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > limit) { await reader.cancel(); throw new Error("发票文件太大"); }
+          chunks.push(value);
+        }
+        const bytes = new Uint8Array(size); let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+        buffer = bytes.buffer;
+      } else {
+        buffer = await response.arrayBuffer();
+        if (buffer.byteLength > limit) throw new Error("发票文件太大");
+      }
+      const kind = detectFileMagic(buffer);
+      let entries = [];
+      if (kind === "zip") entries = await extractPdfsFromZipBuffer(buffer, target.name, 0, { bytes: 45*1024*1024, entries: 256 });
+      else if (kind === "pdf") entries = [{ name: target.name.replace(/\.zip$/i,".pdf"), buffer, from_archive: "" }];
+      if (!entries.length) throw new Error("压缩包内没有可用 PDF 发票");
+      return { kind, entries: entries.map(entry => ({ ...entry, subject: String(candidate.subject || "").slice(0,300), mail_body: String(candidate.mail_body || "").slice(0,1400) + (entries.length === 1 ? " 正文链接单票" : ""), mail_date: String(candidate.mail_date || "").slice(0,100) })) };
+    } finally { clearTimeout(timer); }
+  }
+
   const exported = {
     CATEGORY_META,
     formatLocalDateYMD: formatDateYMD,
@@ -1343,6 +1398,8 @@
     buildReimbursementCsv,
     extractPdfTextInBrowser,
     extractPdfsFromZipBuffer,
+    trustedInvoiceDownload,
+    downloadInvoiceInBrowser,
     detectFileMagic,
     convertImageToPdfBuffer,
     cleanMaybeEncodedName,

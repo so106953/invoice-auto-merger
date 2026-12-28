@@ -92,6 +92,9 @@ class MailLinkTest(unittest.TestCase):
         self.assertEqual([(x[0],x[2]) for x in values],[("old.pdf",False)])
         self.assertEqual(st["failed"],1)
         self.assertEqual(st["found"],1)
+        self.assertEqual(st["client_links"][0]["url"],URL)
+        self.assertEqual(st["client_links"][0]["reason"],"failed")
+        self.assertIn("中国石油",st["client_links"][0]["mail_body"])
 
     def test_full_handler_mock_imap_preserves_real_pdf_bytes(self):
         msg=message(True)
