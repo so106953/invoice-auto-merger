@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=46";
+        "/vendor/pdf.worker.min.js?v=47";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -310,7 +310,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=46";
+            "/vendor/pdf.worker.min.js?v=47";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),

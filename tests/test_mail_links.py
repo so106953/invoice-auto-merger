@@ -59,6 +59,30 @@ class MailLinkTest(unittest.TestCase):
         with patch.object(S.socket,"getaddrinfo",return_value=[(None,None,None,None,("127.0.0.1",443))]):
             with self.assertRaises(ValueError):S._download_invoice_link(URL,time.monotonic()+10)
 
+    def test_provider_download_uses_actual_zip_endpoint(self):
+        data=archive()
+        class Response:
+            status=200
+            def __init__(self):self.body=io.BytesIO(data)
+            def getheader(self,key):return str(len(data)) if key=="Content-Length" else None
+            def read(self,n):return self.body.read(n)
+        fake_conn=unittest.mock.MagicMock()
+        fake_conn.sock=None
+        fake_conn.getresponse.return_value=Response()
+        with patch.object(S.socket,"getaddrinfo",return_value=[(None,None,None,None,("93.184.216.34",443))]),patch.object(S,"_PinnedHTTPSConnection",return_value=fake_conn):
+            self.assertEqual(S._download_invoice_link(URL,time.monotonic()+10),data)
+        self.assertEqual(fake_conn.request.call_args.args[:2],("GET","/zip/vgibu26000000000000000001.zip"))
+        fake_conn.close.assert_called_once()
+
+    def test_direct_pdf_and_untrusted_redirect_remain_restricted(self):
+        fake_conn=unittest.mock.MagicMock()
+        fake_conn.sock=None
+        fake_conn.getresponse.return_value.status=302
+        with patch.object(S.socket,"getaddrinfo",return_value=[(None,None,None,None,("93.184.216.34",443))]),patch.object(S,"_PinnedHTTPSConnection",return_value=fake_conn):
+            with self.assertRaises(ValueError):S._download_invoice_link("https://i.kunlunjyk.com/p/example.pdf",time.monotonic()+10)
+        self.assertEqual(fake_conn.request.call_args.args[:2],("GET","/p/example.pdf"))
+        self.assertEqual(fake_conn.request.call_count,1)
+
     def test_failure_and_attachment_retained(self):
         msg=message()
         msg.add_attachment(PDF,maintype="application",subtype="pdf",filename="old.pdf")

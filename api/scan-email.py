@@ -191,6 +191,12 @@ def _download_invoice_link(url, deadline):
     if not url:
         raise ValueError("untrusted invoice link")
     host = TRUSTED_LINK_HOST
+    # 中国石油的 /p/<name>.zip 是预览页：302 到 /?file=<name>.zip，
+    # 预览页再从同一官方域名 /zip/<name>.zip 下载原包。
+    # 直接使用已校验的文件名构造已知数据端点，不执行网页脚本、不信任任意重定向。
+    path = urlsplit(url).path
+    if path.lower().endswith(".zip"):
+        path = "/zip/" + path.rsplit("/", 1)[-1]
     ips = list(dict.fromkeys(x[4][0] for x in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)))
     if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
         raise ValueError("non-public invoice host")
@@ -199,7 +205,7 @@ def _download_invoice_link(url, deadline):
         raise TimeoutError("link time budget exhausted")
     conn = _PinnedHTTPSConnection(host, ips[0], min(6, remaining))
     try:
-        conn.request("GET", urlsplit(url).path, headers={"Accept": "application/pdf, application/zip, application/octet-stream", "Accept-Encoding": "identity"})
+        conn.request("GET", path, headers={"Accept": "application/pdf, application/zip, application/octet-stream", "Accept-Encoding": "identity"})
         response = conn.getresponse()
         # 不跟随重定向；不读取 HTML 登录页，不发送邮箱授权码或其他凭据。
         if response.status != 200:
@@ -256,8 +262,11 @@ def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state)
         link_state["attempts"] += 1
         try:
             payload = _download_invoice_link(url, link_state["deadline"])
-        except Exception:
-            # 不将包含下载凭证的完整 URL 或异常细节返回到客户端。
+        except Exception as exc:
+            # 只统计故障类型；不记录邮件、文件名、链接、凭据或异常文本。
+            reason = "network" if isinstance(exc, (OSError, TimeoutError)) else "response"
+            failures = link_state.setdefault("failures", {})
+            failures[reason] = failures.get(reason, 0) + 1
             link_state["failed"] += 1
             continue
         link_state["downloaded"] += 1
@@ -521,6 +530,8 @@ class handler(BaseHTTPRequestHandler):
                                 unpacked_zips += 1
                             elif from_link:
                                 link_state["failed"] += 1
+                                failures = link_state.setdefault("failures", {})
+                                failures["no_pdf"] = failures.get("no_pdf", 0) + 1
                             for item in extracted:
                                 h = hashlib.sha256(item["data"]).hexdigest()
                                 if h in seen_hashes:
@@ -572,6 +583,8 @@ class handler(BaseHTTPRequestHandler):
                                 }
                             )
             conn.logout()
+            # 仅记录匿名计数，便于确认真实同步是否提取并下载了链接。
+            print("invoice_link_scan " + json.dumps({k: link_state[k] for k in ("found", "downloaded", "failed", "deferred")}) + " failures=" + json.dumps(link_state.get("failures", {})), flush=True)
             self._json(
                 {
                     "ok": True,
@@ -584,6 +597,7 @@ class handler(BaseHTTPRequestHandler):
                     "links_downloaded": link_state["downloaded"],
                     "links_failed": link_state["failed"],
                     "links_deferred": link_state["deferred"],
+                    "link_failures": link_state.get("failures", {}),
                 }
             )
         except Exception as exc:
