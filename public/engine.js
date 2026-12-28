@@ -931,7 +931,7 @@
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+        "/vendor/pdf.worker.min.js?v=46";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({

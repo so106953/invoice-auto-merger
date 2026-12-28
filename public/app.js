@@ -9,14 +9,16 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+        "/vendor/pdf.worker.min.js?v=46";
     }
     if ("serviceWorker" in navigator) {
+      const hadController=Boolean(navigator.serviceWorker.controller);
       try {
         swRegistration = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
         swRegistration.update().catch(() => {});
+        // 首次安装服务工作线程不刷新，防止弱网时重复加载。已有行程操作中也不打断。
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (reloadingForUpdate) return;
+          if (reloadingForUpdate || busy() || !hadController) return;
           reloadingForUpdate = true;
           window.location.reload();
         });
@@ -308,7 +310,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+            "/vendor/pdf.worker.min.js?v=46";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -1946,18 +1948,15 @@
   });
 
   $("btn-force-update").addEventListener("click", async () => {
-    toast("正在清理旧缓存并同步最新版网页...");
+    if (busy()) return toast("当前操作完成后再检查更新");
+    toast("正在检查新版，保留本地发票与可用离线缓存...");
     try {
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
       if ("serviceWorker" in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.unregister()));
+        const reg=await navigator.serviceWorker.getRegistration();
+        if (reg) await Promise.race([reg.update().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,2500))]);
       }
     } catch (_) {}
-    window.location.href = `/?v=${Date.now()}`;
+    window.location.href = `/?refresh=${Date.now()}`;
   });
 
   // 多邮箱配置、脱敏隐藏防误触与定时自动同步
@@ -2456,7 +2455,14 @@
 
   // PDF.js 使用 defer 加载。旧记录迁移不能在解析器就绪前用空文本覆盖票种。
   function startApp() {
-    init().finally(()=>{ initializing=false; });
+    init().then(()=>{
+      clearTimeout(window.invoiceStartupTimer);
+      const n=$("startup-notice"); if(n)n.hidden=true;
+    }).catch(()=>{
+      clearTimeout(window.invoiceStartupTimer);
+      const n=$("startup-notice");
+      if(n){n.textContent="本地行程暂时无法读取。请关闭后重新打开或刷新页面；不要清除网站数据。";n.hidden=false;}
+    }).finally(()=>{ initializing=false; });
   }
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", startApp, {once:true});
   else startApp();
