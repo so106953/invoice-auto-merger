@@ -58,3 +58,16 @@ test("票面与文件名冲突不能凭金额自动归组",()=>{
   a.invoice.number_manual=true;
   sort([a,b]); assert.match(b.invoice.pair_reason,/金额/);
 });
+
+test("中石油正文链接单票字段兜底，原件优先",()=>{
+  const mail="来源：中国石油加油发票 正文链接单票 发票号码：【26000000000000000001】 开票日期：【2026-12-28 08:50:07】 开票金额：【213.05】";
+  const v=E.analyzeInvoiceMeta("","test.pdf",mail,"苏州");
+  assert.equal(v.category,"fuel");
+  assert.equal(v.number,"26000000000000000001");
+  assert.match(v.number_source,/邮件正文/);
+  assert.equal(v.date,"2026-12-28");
+  assert.equal(v.amount,213.05);
+  const actual=E.analyzeInvoiceMeta("发票号码：26000000000000000002 开票日期：2026-12-29 价税合计：214.50","test.pdf",mail,"苏州");
+  assert.equal(actual.number,"26000000000000000002");assert.match(actual.number_warning,/不同/);
+  assert.equal(actual.date,"2026-12-29");assert.equal(actual.amount,214.5);
+});

@@ -3,7 +3,7 @@
 """
 Vercel Python Serverless Function: POST /api/scan-email
 无状态云端 IMAP 发票扫描接口：
-- 支持直接提取 .pdf 附件
+- 支持直接提取 .pdf 附件及可信开票平台正文中的 PDF/ZIP 下载链接
 - 支持自动递归解压 .zip 压缩包（兼容 Windows GBK 中文文件名纠偏、忽略 __MACOSX 垃圾文件、防 zip 炸弹）
 - 提取全部有效原版 PDF 返回前端自动识别与按轨迹归档
 """
@@ -11,16 +11,24 @@ Vercel Python Serverless Function: POST /api/scan-email
 import base64
 import email
 import hashlib
+import html
+import http.client
+import ipaddress
 import imaplib
 import io
 import json
 import quopri
 import re
+import socket
+import ssl
+import time
 import zipfile
 from datetime import date, datetime, timedelta
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 INVOICE_KWS = [
     "发票", "电子发票", "票据", "客票", "行程单", "水单", "账单", "结账", "收据", "报销",
@@ -95,6 +103,167 @@ def _extract_mail_body_text(msg) -> str:
             if text:
                 chunks.append(text)
     return " ".join(chunks)[:1200]
+
+# 正文含链接的发票不等于附件。仅自动下载逐个审核的开票平台，
+# 不跟随任意邮件中的外链、跳转、登录页或跟踪链接。
+TRUSTED_LINK_HOST = "i.kunlunjyk.com"
+_LINK_PATH = re.compile(r"/p/[A-Za-z0-9_-]{1,200}\.(?:zip|pdf)", re.I)
+_TEXT_LINK = re.compile(
+    r"https://i\.kunlunjyk\.com/p/[ \t\r\n]*([A-Za-z0-9_-]{1,200}\.(?:zip|pdf))(?![A-Za-z0-9_./?&#%=-])", re.I
+)
+MAX_LINK_BYTES = 20 * 1024 * 1024
+MAX_LINK_SECONDS = 20
+MAX_LINKS_PER_SCAN = 16
+
+
+class _AnchorParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.extend(value for name, value in attrs if name == "href" and value)
+
+
+def _validated_invoice_link(url):
+    try:
+        parsed = urlsplit(html.unescape(url).strip())
+        if (parsed.scheme.lower() != "https" or parsed.netloc.lower() != TRUSTED_LINK_HOST
+                or parsed.query or parsed.fragment or not _LINK_PATH.fullmatch(parsed.path)):
+            return None
+        return "https://" + TRUSTED_LINK_HOST + parsed.path
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_invoice_links(msg, subject, sender, mail_body):
+    if not any(k in (subject + " " + sender + " " + mail_body).lower() for k in INVOICE_KWS):
+        return []
+    candidates = []
+    for part in msg.walk():
+        if part.get_content_type() not in ("text/plain", "text/html") or part.get_filename():
+            continue
+        if "attachment" in str(part.get("Content-Disposition") or "").lower():
+            continue
+        payload = part.get_payload(decode=True)
+        if not payload:
+            continue
+        try:
+            text = payload[:512 * 1024].decode(part.get_content_charset() or "utf-8", errors="replace")
+        except LookupError:
+            text = _decode_bytes_text(payload[:512 * 1024])
+        if part.get_content_type() == "text/html":
+            parser = _AnchorParser()
+            try:
+                parser.feed(text)
+                candidates.extend(parser.links)
+            except Exception:
+                pass
+            text = re.sub(r"<[^>]+>", " ", text)
+        text = html.unescape(text)
+        candidates.extend("https://" + TRUSTED_LINK_HOST + "/p/" + m.group(1) for m in _TEXT_LINK.finditer(text))
+    found = []
+    for link in candidates:
+        validated = _validated_invoice_link(link)
+        if validated and validated not in found:
+            found.append(validated)
+    return found
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """固定经过校验的公网 IP，TLS 仍验证原始域名，防止 DNS 重绑定。"""
+    def __init__(self, host, ip, timeout):
+        super().__init__(host, 443, timeout=timeout, context=ssl.create_default_context())
+        self._ip = ip
+
+    def connect(self):
+        sock = socket.create_connection((self._ip, 443), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+def _download_invoice_link(url, deadline):
+    url = _validated_invoice_link(url)
+    if not url:
+        raise ValueError("untrusted invoice link")
+    host = TRUSTED_LINK_HOST
+    ips = list(dict.fromkeys(x[4][0] for x in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)))
+    if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
+        raise ValueError("non-public invoice host")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("link time budget exhausted")
+    conn = _PinnedHTTPSConnection(host, ips[0], min(6, remaining))
+    try:
+        conn.request("GET", urlsplit(url).path, headers={"Accept": "application/pdf, application/zip, application/octet-stream", "Accept-Encoding": "identity"})
+        response = conn.getresponse()
+        # 不跟随重定向；不读取 HTML 登录页，不发送邮箱授权码或其他凭据。
+        if response.status != 200:
+            raise ValueError("invoice download failed")
+        length = response.getheader("Content-Length")
+        if length and int(length) > MAX_LINK_BYTES:
+            raise ValueError("invoice download too large")
+        data = bytearray()
+        while len(data) <= MAX_LINK_BYTES:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("link time budget exhausted")
+            if conn.sock:
+                conn.sock.settimeout(min(6, remaining))
+            chunk = response.read(min(65536, MAX_LINK_BYTES + 1 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+            if len(data) > MAX_LINK_BYTES:
+                raise ValueError("invoice download too large")
+        result = bytes(data)
+        if _detect_magic(result) not in ("zip", "pdf"):
+            raise ValueError("invoice link did not return PDF or ZIP")
+        return result
+    finally:
+        conn.close()
+
+
+def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state):
+    for part in msg.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        raw_fn = part.get_filename()
+        disp = str(part.get("Content-Disposition") or "").lower()
+        ctype = (part.get_content_type() or "").lower()
+        if not raw_fn and "attachment" not in disp and not ctype.startswith("application/"):
+            continue
+        fn = _safe_basename(_decode_hdr(raw_fn or "attachment"))
+        if only_kw and not any(k in f"{subject} {fn} {sender} {mail_body[:400]}".lower() for k in INVOICE_KWS):
+            continue
+        payload = part.get_payload(decode=True)
+        if payload and len(payload) >= 50:
+            yield fn, payload, False
+    for url in _extract_invoice_links(msg, subject, sender, mail_body):
+        if url in link_state["seen"]:
+            continue
+        link_state["seen"].add(url)
+        link_state["found"] += 1
+        if link_state["deadline"] is None:
+            link_state["deadline"] = time.monotonic() + MAX_LINK_SECONDS
+        if link_state["attempts"] >= MAX_LINKS_PER_SCAN or time.monotonic() >= link_state["deadline"]:
+            link_state["deferred"] += 1
+            continue
+        link_state["attempts"] += 1
+        try:
+            payload = _download_invoice_link(url, link_state["deadline"])
+        except Exception:
+            # 不将包含下载凭证的完整 URL 或异常细节返回到客户端。
+            link_state["failed"] += 1
+            continue
+        link_state["downloaded"] += 1
+        yield _safe_basename(urlsplit(url).path), payload, True
+
+
 def _detect_magic(payload: bytes) -> str:
     """按文件头魔数识别真实类型（不依赖文件名后缀，专治票根网等畸形问号附件）。"""
     if not payload or len(payload) < 8:
@@ -180,7 +349,7 @@ def extract_pdfs_from_zip_bytes(zip_bytes: bytes, archive_name: str, depth: int 
     pending_pdfs = []
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            for info in zf.infolist():
+            for info in zf.infolist()[:2000]:
                 if info.is_dir():
                     continue
                 fixed_name = _fix_zip_filename(info)
@@ -200,6 +369,7 @@ def extract_pdfs_from_zip_bytes(zip_bytes: bytes, archive_name: str, depth: int 
                 if lower.endswith((".xml", ".txt", ".json")) and info.file_size <= 2 * 1024 * 1024:
                     try:
                         raw_meta = zf.read(info)
+                        budget["bytes"] += len(raw_meta)
                         hint = _extract_xml_hint(raw_meta)
                         if hint:
                             entry_hint = f"{base} {hint}"
@@ -321,6 +491,7 @@ class handler(BaseHTTPRequestHandler):
             response_b64_bytes = 0
             has_more = False
             budget = {"bytes": 0}
+            link_state = {"seen": set(), "found": 0, "attempts": 0, "downloaded": 0, "failed": 0, "deferred": 0, "deadline": None}
 
             if st == "OK" and data and data[0]:
                 msg_ids = data[0].split()[-60:]
@@ -336,25 +507,11 @@ class handler(BaseHTTPRequestHandler):
                     mail_body = _extract_mail_body_text(msg)
                     mail_date = _normalize_mail_date(str(msg.get("Date") or ""))
 
-                    for part in msg.walk():
+                    for fn, payload, from_link in _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state):
                         if has_more:
                             break
-                        if part.get_content_maintype() == "multipart":
-                            continue
-                        raw_fn = part.get_filename()
-                        disp = str(part.get("Content-Disposition") or "").lower()
-                        ctype = (part.get_content_type() or "").lower()
-                        if not raw_fn and "attachment" not in disp and not ctype.startswith("application/"):
-                            continue
-                        fn = _safe_basename(_decode_hdr(raw_fn or "attachment"))
-                        if only_kw:
-                            hay = f"{subject} {fn} {sender} {mail_body[:400]}".lower()
-                            if not any(k in hay for k in INVOICE_KWS):
-                                continue
-                        payload = part.get_payload(decode=True)
-                        if not payload or len(payload) < 50:
-                            continue
 
+                        linked_source = " 来源：中国石油加油发票" if from_link and re.search(r"@petrochina\.com(?:\.cn)?(?:[>\s]|$)", sender, re.I) else ""
                         # 直接按文件头魔数识别（即使文件名畸形/无后缀如票根网问号附件也能 100% 识别！）
                         kind = _detect_magic(payload)
                         if kind == "zip":
@@ -362,6 +519,8 @@ class handler(BaseHTTPRequestHandler):
                             extracted = extract_pdfs_from_zip_bytes(payload, zip_label, 0, budget)
                             if extracted:
                                 unpacked_zips += 1
+                            elif from_link:
+                                link_state["failed"] += 1
                             for item in extracted:
                                 h = hashlib.sha256(item["data"]).hexdigest()
                                 if h in seen_hashes:
@@ -379,7 +538,7 @@ class handler(BaseHTTPRequestHandler):
                                     {
                                         "name": item["name"],
                                         "subject": subject,
-                                        "mail_body": mail_body,
+                                        "mail_body": (mail_body + linked_source + (" 正文链接单票" if from_link and len(extracted) == 1 else "")) if from_link else mail_body,
                                         "mail_date": mail_date,
                                         "from_archive": item["from_archive"],
                                         "zip_inner_path": item.get("zip_inner_path", ""),
@@ -406,7 +565,7 @@ class handler(BaseHTTPRequestHandler):
                                 {
                                     "name": pdf_name,
                                     "subject": subject,
-                                    "mail_body": mail_body,
+                                    "mail_body": mail_body + linked_source + (" 正文链接单票" if from_link else ""),
                                     "mail_date": mail_date,
                                     "from_archive": "",
                                     "base64": b64_str,
@@ -421,6 +580,10 @@ class handler(BaseHTTPRequestHandler):
                     "skipped_known": skipped_known,
                     "unpacked_zips": unpacked_zips,
                     "has_more": has_more,
+                    "links_found": link_state["found"],
+                    "links_downloaded": link_state["downloaded"],
+                    "links_failed": link_state["failed"],
+                    "links_deferred": link_state["deferred"],
                 }
             )
         except Exception as exc:

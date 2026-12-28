@@ -2139,7 +2139,7 @@
       syncBtn.disabled = true;
       syncBtn.textContent = "扫描中...";
     }
-    if (!silent) toast(`正在增量扫描 ${accounts.length} 个邮箱的发票与压缩包附件...`);
+    if (!silent) toast(`正在增量扫描 ${accounts.length} 个邮箱的发票、压缩包与下载链接...`);
     try {
       const knownSet = new Set([
         ...(activeTrip.files || [])
@@ -2153,6 +2153,7 @@
       let totalUpdated = 0;
       let totalZips = 0;
       let totalSkipped = 0;
+      let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0;
       let anyHasMore = false;
       const errors = [];
 
@@ -2181,6 +2182,9 @@
           }
           totalZips += Number(data.unpacked_zips || 0);
           totalSkipped += Number(data.skipped_known || 0);
+          totalLinked += Number(data.links_downloaded || 0);
+          totalLinkFailed += Number(data.links_failed || 0);
+          totalLinkDeferred += Number(data.links_deferred || 0);
           if (data.has_more) anyHasMore = true;
 
           const files = data.files || [];
@@ -2230,9 +2234,10 @@
       renderTrip();
 
       const moreTip = anyHasMore ? "（附件较多，再点一次「同步邮箱」可继续拉取剩余批次）" : "";
-      const errTip = errors.length ? `（部分失败：${errors[0]}）` : "";
+      const linkTip = (totalLinkFailed ? `（${totalLinkFailed} 个发票链接未取得有效文件，可能过期，请核对邮件）` : "") + (totalLinkDeferred ? `（${totalLinkDeferred} 个链接暂未下载）` : "");
+      const errTip = (errors.length ? `（部分失败：${errors[0]}）` : "") + linkTip;
       if (totalAdded > 0) {
-        const zipNote = totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "";
+        const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接）` : "");
         const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按当前规则排列。${moreTip}${errTip}`;
         sendAppNotification(`${activeTrip.destination}出差收到新发票`, msg);
         toast(msg);
@@ -2245,7 +2250,7 @@
           toast(
             totalSkipped > 0
               ? `已扫描 ${accounts.length} 个邮箱，${totalSkipped} 张已有发票自动去重，暂无新增${errTip}`
-              : `已扫描 ${accounts.length} 个邮箱，暂无新增发票附件${errTip}`
+              : `已扫描 ${accounts.length} 个邮箱，暂无新增发票${errTip}`
           );
         }
       }

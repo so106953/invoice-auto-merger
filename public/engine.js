@@ -426,7 +426,29 @@
       const seller=locationOf(fields.seller_address)||locationOf(fields.seller_name);
       if(stay || seller) Object.assign(evidence,{city:stay||seller,city_source:stay?"住宿信息":"销方线索"});
     }
-    const amount = extractAmount(text, extraContext);
+    // 可信电子发票邮件的单票链接：原件优先，只有票面缺失才取正文明确字段。
+    const linkedSingle = extraContext.includes("正文链接单票") && category === "fuel";
+    let amount = extractAmount(text, extraContext);
+    let linkedDateFromMail=false;
+    if (linkedSingle) {
+      const body = extraContext.replace(/\s/g, "");
+      const mailNumber = [...new Set([...body.matchAll(/发票号码[:：]?[【\[]?(\d{20})(?!\d)/g)].map(m=>m[1]))];
+      if (mailNumber.length === 1) {
+        if (!fields.number && !fields.number_warning) {
+          fields.number=mailNumber[0];
+          fields.number_source="邮件正文（待核对）";
+        } else if (fields.number && fields.number!==mailNumber[0] && !fields.number_warning) {
+          fields.number_warning="票面/文件名与邮件票号不同，请核对";
+        }
+      }
+      const mailAmount = [...new Set([...body.matchAll(/开票金额[:：]?[【\[]?[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])/g)].map(m=>Number(m[1].replace(/,/g,""))))];
+      const ownAmount = extractAmount(text, "");
+      amount = ownAmount != null ? ownAmount : (mailAmount.length===1 && mailAmount[0]>0 && mailAmount[0]<1000000 ? mailAmount[0] : extractAmount(text, extraContext));
+      if (!evidence.issue_date) {
+        const mailDate = [...new Set([...body.matchAll(/开票日期[:：]?[【\[]?(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})/g)].map(m=>normalizeDateStr(m[1],m[2],m[3])).filter(Boolean))];
+        if (mailDate.length===1) { evidence.issue_date=mailDate[0]; linkedDateFromMail=true; }
+      }
+    }
     const hotelKey = category === "hotel_invoice" || category === "hotel_folio" ? extractHotelKey(text, filename) : "";
     const meta = CATEGORY_META[category] || CATEGORY_META.other;
     return {
@@ -437,7 +459,7 @@
       ...fields,
       date: evidence.issue_date || evidence.travel_date || dt.date,
       time: evidence.travel_time || dt.time,
-      date_source: evidence.issue_date ? "开票日期" : evidence.travel_date ? "实际出行日期" : dt.date_source,
+      date_source: linkedDateFromMail ? "邮件正文（待核对）" : evidence.issue_date ? "开票日期" : evidence.travel_date ? "实际出行日期" : dt.date_source,
       checkin_date: dt.checkin_date || "",
       checkout_date: dt.checkout_date || "",
       amount,
