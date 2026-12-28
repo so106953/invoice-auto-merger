@@ -39,3 +39,19 @@ test("公司报销单采用实际清单次序，辅助凭证不计入金额",()=
   assert.ok(csv.includes('"1.pdf","300.00"\r\n"3.pdf",""'));
   assert.ok(!csv.includes("发票号码"));
 });
+
+test("删除指纹跨重启保留，只拦截邮箱旧原件而非手动替换或同名新文件",()=>{
+  const old="a".repeat(64), replacement="b".repeat(64);
+  const stored=W.normalizeDeletedHashes([old,old.toUpperCase(),"bad",null]);
+  const loaded=new Set(JSON.parse(JSON.stringify(stored)));
+  assert.deepEqual(stored,[old]);
+  assert.equal(W.isDeletedEmail("email", old, loaded),true);
+  assert.equal(W.isDeletedEmail("email", replacement, loaded),false);
+  assert.equal(W.isDeletedEmail("manual",old,loaded),false);
+  assert.equal(W.isDeletedEmail("manual",replacement,loaded),false);
+});
+test("恢复旧备份仍保留已删除原件的指纹，新备份合并指纹",()=>{
+  const a="a".repeat(64),b="b".repeat(64);
+  assert.deepEqual(W.mergeDeletedHashes([a],undefined),[a]);
+  assert.deepEqual(W.mergeDeletedHashes([a],[b,a]),[a,b]);
+});

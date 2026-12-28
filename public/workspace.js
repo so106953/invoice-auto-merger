@@ -83,7 +83,16 @@
     return JSON.parse(new TextDecoder().decode(bytes));
   }
 
-  const fields=["active_trip","parked","archived_trips","archived_hashes","archived_filenames","templates","report_form"];
+  // A manually removed original is suppressed by exact SHA-256 only, never by filename/category.
+  const normalizeDeletedHashes = values => [...new Set((Array.isArray(values) ? values : []).filter(v=>typeof v==="string" && /^[a-f0-9]{64}$/i.test(v)).map(v=>v.toLowerCase()))];
+  function isDeletedEmail(source, hash, deleted) {
+    return source==="email" && typeof hash==="string" && deleted.has(hash.toLowerCase());
+  }
+  function mergeDeletedHashes(current, incoming) {
+    return normalizeDeletedHashes([...normalizeDeletedHashes(current),...normalizeDeletedHashes(incoming)]);
+  }
+  const legacyFields=["active_trip","parked","archived_trips","archived_hashes","archived_filenames","templates","report_form"];
+  const fields=[...legacyFields,"deleted_invoice_hashes"];
   function references(data) {
     const refs=new Set();
     const trips=[...data.parked];
@@ -135,7 +144,9 @@
   async function restore(file) {
     const zip=await JSZip.loadAsync(file,{checkCRC32:true});
     const {version,data,hashes}=JSON.parse(await zip.file("manifest.json").async("string"));
-    if (version!==1 || !fields.every(k=>Object.hasOwn(data,k))) throw new Error("不支持此备份版本");
+    if (version!==1 || !legacyFields.every(k=>Object.hasOwn(data,k))) throw new Error("不支持此备份版本");
+    // Older backups have no deletion history. Restore the invoice list but do not forget prior exclusions.
+    data.deleted_invoice_hashes=mergeDeletedHashes(await E.dbGet("deleted_invoice_hashes",[]),data.deleted_invoice_hashes);
     const refs=references(data), blobs=new Map();
     for (const [i,key] of refs.entries()) {
       const bytes=await zip.file(i+".pdf").async("arraybuffer");
@@ -157,7 +168,7 @@
     });
     return true;
   }
-  const api={builtins,sort,fromList,number,columns,defaultForm,report,validRule,saveEmail,loadEmail,backup,restore};
+  const api={builtins,sort,fromList,number,columns,defaultForm,report,validRule,saveEmail,loadEmail,backup,restore,normalizeDeletedHashes,isDeletedEmail,mergeDeletedHashes};
   if(typeof module!=="undefined") module.exports=api;
   else root.InvoiceWorkspace=api;
 })(globalThis);

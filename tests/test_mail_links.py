@@ -142,4 +142,23 @@ class MailLinkTest(unittest.TestCase):
         self.assertIn("正文链接单票",r["files"][0]["mail_body"])
         self.assertIn("中国石油",r["files"][0]["mail_body"])
 
+    def test_deleted_original_is_not_reimported_but_same_filename_new_bytes_are(self):
+        msg=message(True)
+        replacement=b"%PDF-1.4\n"+b"synthetic replacement stamp"*4+b"\n%%EOF\n"
+        msg.add_attachment(replacement,maintype="application",subtype="pdf",filename="test.pdf")
+        class FakeIMAP:
+            def __init__(self,*a,**kw):pass
+            def login(self,*a):pass
+            def select(self,*a,**kw):return "OK", []
+            def search(self,*a,**kw):return "OK",[b"1"]
+            def fetch(self,*a,**kw):return "OK",[(b"RFC822",msg.as_bytes())]
+            def logout(self):pass
+        obj=S.handler.__new__(S.handler)
+        body=json.dumps(dict(imap_host="synthetic.example",username="synthetic",password="synthetic",since_date="2026-12-28",deleted_hashes=[hashlib.sha256(PDF).hexdigest()])).encode()
+        obj.headers={"Content-Length":str(len(body))};obj.rfile=io.BytesIO(body)
+        result=[];obj._json=lambda payload,status=200:result.append((status,payload))
+        with patch.object(S.imaplib,"IMAP4_SSL",FakeIMAP),patch.object(S,"_download_invoice_link",return_value=archive()),patch.dict(S.os.environ,{"INVOICE_RELAY_KEY":""}):obj.do_POST()
+        code,r=result[0];self.assertEqual(code,200);self.assertEqual(r["count"],1);self.assertEqual(r["skipped_deleted"],1)
+        self.assertEqual(base64.b64decode(r["files"][0]["base64"]),replacement)
+
 if __name__=="__main__":unittest.main()

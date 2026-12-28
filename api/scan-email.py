@@ -532,6 +532,7 @@ class handler(BaseHTTPRequestHandler):
             only_kw = bool(body.get("only_invoice_keywords", True))
             test_only = bool(body.get("test_only", False))
             known_hashes = set(str(x) for x in (body.get("known_hashes") or []) if x)
+            deleted_hashes = {x.lower() for x in (body.get("deleted_hashes") or []) if isinstance(x,str) and re.fullmatch(r"[a-fA-F0-9]{64}",x)}
 
             if not host or not user or not pwd:
                 self._json({"ok": False, "error": "请先填写完整的邮箱地址、IMAP 服务器与授权码"}, 400)
@@ -567,6 +568,7 @@ class handler(BaseHTTPRequestHandler):
             files = []
             seen_hashes = set()
             skipped_known = 0
+            skipped_deleted = 0
             unpacked_zips = 0
             response_b64_bytes = 0
             has_more = False
@@ -608,6 +610,9 @@ class handler(BaseHTTPRequestHandler):
                                 if h in seen_hashes:
                                     continue
                                 seen_hashes.add(h)
+                                if h in deleted_hashes:
+                                    skipped_deleted += 1
+                                    continue
                                 if h in known_hashes:
                                     skipped_known += 1
                                     continue
@@ -635,6 +640,9 @@ class handler(BaseHTTPRequestHandler):
                             if h in seen_hashes:
                                 continue
                             seen_hashes.add(h)
+                            if h in deleted_hashes:
+                                skipped_deleted += 1
+                                continue
                             if h in known_hashes:
                                 skipped_known += 1
                                 continue
@@ -662,6 +670,7 @@ class handler(BaseHTTPRequestHandler):
                     "files": files,
                     "count": len(files),
                     "skipped_known": skipped_known,
+                    "skipped_deleted": skipped_deleted,
                     "unpacked_zips": unpacked_zips,
                     "has_more": has_more,
                     "links_found": link_state["found"],

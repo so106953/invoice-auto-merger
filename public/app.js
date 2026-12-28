@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=49";
+        "/vendor/pdf.worker.min.js?v=50";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -50,6 +50,7 @@
   let latestMerged = null; // { bytes, name, totalPages, sizeText }
   const blobCache = new Map(); // blob_key -> ArrayBuffer / Uint8Array
   let archivedHashes = new Set(); // 已封存历史行程的全部发票 SHA-256，防止新行程重复扫入旧邮件
+  let deletedInvoiceHashes = new Set(); // 本机已主动删除原件，跨行程、刷新和重新打开均保留
   let archivedFileNames = new Set(); // 兼容 v26 前已封存行程（从历史 CSV 还原文件名防重复扫入）
 
   function rebuildArchivedIndex() {
@@ -310,7 +311,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=49";
+            "/vendor/pdf.worker.min.js?v=50";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -697,7 +698,7 @@
       const { pdf_bytes, ...rest } = a;
       return rest;
     });
-    await E.dbSetMany({ active_trip: lightTrip, parked, archived_trips: lightArchives, ...extra });
+    await E.dbSetMany({ active_trip: lightTrip, parked, archived_trips: lightArchives, deleted_invoice_hashes: [...deletedInvoiceHashes], ...extra });
   }
 
   // 底部 Tab 切换
@@ -1091,27 +1092,40 @@
         renderTrip();
       });
       card.querySelector(".del-btn").addEventListener("click", async () => {
-        if (!confirm(`确定删除「${f.name}」？删除后需重新导入。`)) return;
-        undo = null;
-        const removed = files.splice(idx, 1)[0];
-        sortCurrent();
+        if (busy()) return toast("请等待当前票据处理完成再删除");
+        if (!confirm(`确定删除「${f.name}」？以后邮箱同步将跳过这份原件，仍可手动重新导入。`)) return;
+        if (busy()) return toast("请等待当前票据处理完成再删除");
+        const trip=activeTrip;
+        if (!trip?.files?.some(x=>x.id===f.id)) return;
+        managing=true;
+        const previousFiles=trip.files.slice(), previousDeleted=new Set(deletedInvoiceHashes);
         try {
-          await persistState();
-        } catch {
-          files.splice(idx, 0, removed);
-          sortCurrent();
-          toast("删除未保存，请检查可用空间");
-          return;
-        }
-        invalidateMerged();
-        if (removed && removed.blob_key) {
-          const stillUsed = files.some((x) => x.blob_key === removed.blob_key);
-          if (!stillUsed) {
-            blobCache.delete(removed.blob_key);
-            E.blobDelete(removed.blob_key).catch(() => {});
+          const removed=trip.files.find(x=>x.id===f.id);
+          let hash=removed.sha256;
+          if (!/^[a-f0-9]{64}$/i.test(hash||"")) {
+            const bytes=await getFileBuffer(removed);
+            if (bytes) hash=await E.sha256Hex(bytes);
           }
-        }
-        renderTrip();
+          if (!/^[a-f0-9]{64}$/i.test(hash||"")) throw new Error("原件指纹不可用，请先恢复原件再删除");
+          deletedInvoiceHashes.add(hash.toLowerCase());
+          trip.files=trip.files.filter(x=>x.id!==removed.id);
+          sortCurrent();
+          // Deletion and the suppression record are committed together in one transaction.
+          await persistState();
+          undo=null;
+          invalidateMerged();
+          if (removed.blob_key && !trip.files.some(x=>x.blob_key===removed.blob_key)) {
+            blobCache.delete(removed.blob_key);
+            E.blobDelete(removed.blob_key).catch(()=>{});
+          }
+          renderTrip();
+          toast("已删除，邮箱同步不会再次导入此原件");
+        } catch (err) {
+          trip.files=previousFiles;
+          deletedInvoiceHashes=previousDeleted;
+          renderTrip();
+          toast(err?.message?.includes("指纹") ? err.message : "删除未保存，请检查可用空间");
+        } finally { managing=false; }
       });
 
       listEl.appendChild(card);
@@ -1488,6 +1502,7 @@
     const existingByHash = new Map((activeTrip.files || []).map((f) => [f.sha256, f]));
     let added = 0;
     let updated = 0;
+    let skippedDeleted = 0;
 
     let idx = 0;
     const total = entries.length;
@@ -1497,6 +1512,7 @@
         toast(`正在解析发票 ${idx}/${total}：${item.name.slice(0, 24)}...`);
       }
       const hash = await E.sha256Hex(item.buffer);
+      if (W.isDeletedEmail(source,hash,deletedInvoiceHashes)) { skippedDeleted++; continue; }
       // 防重铁律：邮箱自动扫描绝不把之前已封存行程里的旧发票再扫进新行程（手动上传不受限制）
       if (source === "email" && (archivedHashes.has(hash) || archivedFileNames.has(item.name))) {
         continue;
@@ -1581,7 +1597,7 @@
     } else {
       toast("所选发票已存在（自动去重跳过）");
     }
-    return { added, updated };
+    return { added, updated, skippedDeleted };
   }
 
   async function loadAllTripBuffers(files) {
@@ -2151,7 +2167,7 @@
       let totalAdded = 0;
       let totalUpdated = 0;
       let totalZips = 0;
-      let totalSkipped = 0;
+      let totalSkipped = 0, totalDeletedSkipped = 0;
       let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0, totalDirect = 0, totalRelay = 0;
       let anyHasMore = false;
       const errors = [];
@@ -2172,6 +2188,7 @@
               since_date: activeTrip.start_date,
               only_invoice_keywords: acc.only_kw !== false,
               known_hashes: [...knownSet],
+              deleted_hashes: [...deletedInvoiceHashes],
             }),
           });
           const data = await resp.json();
@@ -2181,6 +2198,7 @@
           }
           totalZips += Number(data.unpacked_zips || 0);
           totalSkipped += Number(data.skipped_known || 0);
+          totalDeletedSkipped += Number(data.skipped_deleted || 0);
           totalLinked += Number(data.links_downloaded || 0);
           totalRelay += Number(data.links_relayed || 0);
           totalLinkFailed += Number(data.links_failed || 0);
@@ -2234,6 +2252,7 @@
           const res = await addPdfBuffers(entries, "email");
           totalAdded += res ? res.added : 0;
           totalUpdated += res ? res.updated : 0;
+          totalDeletedSkipped += res?.skippedDeleted || 0;
           for (const f of activeTrip.files || []) {
             if (f.sha256) knownSet.add(f.sha256);
           }
@@ -2248,7 +2267,7 @@
 
       const moreTip = anyHasMore ? "（附件较多，再点一次「同步邮箱」可继续拉取剩余批次）" : "";
       const linkTip = (totalLinkFailed ? `（${totalLinkFailed} 个发票链接云端和本机均未取得有效文件，请核对网络或邮件）` : "") + (totalLinkDeferred ? `（${totalLinkDeferred} 个链接暂未下载）` : "");
-      const errTip = (errors.length ? `（部分失败：${errors[0]}）` : "") + linkTip;
+      const errTip = (errors.length ? `（部分失败：${errors[0]}）` : "") + linkTip + (totalDeletedSkipped ? `（跳过 ${totalDeletedSkipped} 份已删除原件）` : "");
       if (totalAdded > 0) {
         const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接${totalRelay ? "·Mac 中转" : ""}${totalDirect ? "·本机直连" : ""}）` : "");
         const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按当前规则排列。${moreTip}${errTip}`;
@@ -2395,6 +2414,7 @@
     activeTrip = await E.dbGet("active_trip", null);
     archivedTrips = await E.dbGet("archived_trips", []);
     archivedHashes = new Set((await E.dbGet("archived_hashes", [])) || []);
+    deletedInvoiceHashes = new Set(W.normalizeDeletedHashes(await E.dbGet("deleted_invoice_hashes", [])));
     archivedFileNames = new Set((await E.dbGet("archived_filenames", [])) || []);
     rebuildArchivedIndex();
     try {
