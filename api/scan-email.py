@@ -13,6 +13,9 @@ import email
 import hashlib
 import html
 import http.client
+import hmac
+import os
+import secrets
 import ipaddress
 import imaplib
 import io
@@ -234,6 +237,51 @@ def _download_invoice_link(url, deadline):
         conn.close()
 
 
+RELAY_HOST = "invoice-relay-mac.zhuchuck1069.workers.dev"
+
+
+def _download_via_mac_relay(url, deadline, key):
+    # The destination is fixed. Only a validated ZIP filename crosses the private relay;
+    # no email body, account, authorization code or arbitrary forwarding URL is sent.
+    url = _validated_invoice_link(url)
+    if not url or not url.lower().endswith(".zip") or not re.fullmatch(r"[0-9a-f]{64}", key or ""):
+        raise ValueError("invalid relay request")
+    name = urlsplit(url).path.rsplit("/", 1)[-1]
+    ts = str(int(time.time()))
+    nonce = secrets.token_hex(16)
+    sig = hmac.new(key.encode(), (ts + "\n" + nonce + "\n" + name).encode(), hashlib.sha256).hexdigest()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("link time budget exhausted")
+    conn = http.client.HTTPSConnection(RELAY_HOST, 443, timeout=min(14, remaining), context=ssl.create_default_context())
+    try:
+        body = json.dumps({"name": name}, separators=(",", ":"))
+        conn.request("POST", "/fetch", body=body, headers={"Content-Type": "application/json", "User-Agent": "InvoiceAssistant/1.0", "Accept-Encoding": "identity", "X-Invoice-Ts": ts, "X-Invoice-Nonce": nonce, "X-Invoice-Signature": sig})
+        res = conn.getresponse()
+        if res.status != 200:
+            raise OSError("relay unavailable")
+        length = int(res.getheader("Content-Length") or "0")
+        if not 0 < length <= MAX_LINK_BYTES:
+            raise ValueError("invalid relay size")
+        data = bytearray()
+        while len(data) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("relay time budget exhausted")
+            if conn.sock:
+                conn.sock.settimeout(min(8, remaining))
+            chunk = res.read(min(65536, length - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+        result = bytes(data)
+        if len(result) != length or _detect_magic(result) != "zip":
+            raise ValueError("invalid relay ZIP")
+        return result
+    finally:
+        conn.close()
+
+
 def _queue_client_link(url, msg, subject, sender, mail_body, state, reason):
     # Only return the caller's own allowlisted invoice URL, in the authenticated IMAP scan response.
     # Never print the URL or send mailbox credentials to the invoice provider.
@@ -273,7 +321,16 @@ def _iter_invoice_payloads(msg, subject, sender, mail_body, only_kw, link_state)
             continue
         link_state["attempts"] += 1
         try:
-            payload = _download_invoice_link(url, link_state["deadline"])
+            payload = None
+            relay_key = os.environ.get("INVOICE_RELAY_KEY", "")
+            if relay_key and url.lower().endswith(".zip"):
+                try:
+                    payload = _download_via_mac_relay(url, link_state["deadline"], relay_key)
+                    link_state["relayed"] = link_state.get("relayed", 0) + 1
+                except Exception:
+                    link_state["relay_failed"] = link_state.get("relay_failed", 0) + 1
+            if payload is None:
+                payload = _download_invoice_link(url, link_state["deadline"])
         except Exception as exc:
             # 只统计故障类型；不记录邮件、文件名、链接、凭据或异常文本。
             reason = "network" if isinstance(exc, (OSError, TimeoutError)) else "response"
@@ -598,7 +655,7 @@ class handler(BaseHTTPRequestHandler):
                             )
             conn.logout()
             # 仅记录匿名计数，便于确认真实同步是否提取并下载了链接。
-            print("invoice_link_scan " + json.dumps({k: link_state[k] for k in ("found", "downloaded", "failed", "deferred")}) + " failures=" + json.dumps(link_state.get("failures", {})), flush=True)
+            print("invoice_link_scan " + json.dumps({k: link_state[k] for k in ("found", "downloaded", "failed", "deferred")}) + " failures=" + json.dumps(link_state.get("failures", {})) + " relay=" + json.dumps({"downloaded": link_state.get("relayed", 0), "failed": link_state.get("relay_failed", 0)}), flush=True)
             self._json(
                 {
                     "ok": True,
@@ -612,6 +669,7 @@ class handler(BaseHTTPRequestHandler):
                     "links_failed": link_state["failed"],
                     "links_deferred": link_state["deferred"],
                     "link_failures": link_state.get("failures", {}),
+                    "links_relayed": link_state.get("relayed", 0),
                     "client_links": link_state.get("client_links", []),
                 }
             )

@@ -83,6 +83,27 @@ class MailLinkTest(unittest.TestCase):
         self.assertEqual(fake_conn.request.call_args.args[:2],("GET","/p/example.pdf"))
         self.assertEqual(fake_conn.request.call_count,1)
 
+    def test_relay_signed_request_and_original_zip(self):
+        data=archive();key="a"*64
+        class Response:
+            status=200
+            def __init__(self):self.body=io.BytesIO(data)
+            def getheader(self,key):return str(len(data)) if key=="Content-Length" else None
+            def read(self,n):return self.body.read(n)
+        fake=unittest.mock.MagicMock();fake.sock=None;fake.getresponse.return_value=Response()
+        with patch.object(S.http.client,"HTTPSConnection",return_value=fake):
+            self.assertEqual(S._download_via_mac_relay(URL,time.monotonic()+10,key),data)
+        args=fake.request.call_args;self.assertEqual(args.args[:2],("POST","/fetch"));self.assertEqual(json.loads(args.kwargs["body"]),{"name":"vgibu26000000000000000001.zip"})
+        headers=args.kwargs["headers"];self.assertNotIn(key,str(headers));self.assertEqual(len(headers["X-Invoice-Signature"]),64)
+        fake.close.assert_called_once()
+
+    def test_relay_first_then_cloud_and_client_fallback(self):
+        msg=message();body=S._extract_mail_body_text(msg)
+        with patch.dict(S.os.environ,{"INVOICE_RELAY_KEY":"a"*64}),patch.object(S,"_download_via_mac_relay",return_value=archive()),patch.object(S,"_download_invoice_link") as cloud:
+            st=state();values=list(S._iter_invoice_payloads(msg,str(msg["Subject"]),str(msg["From"]),body,True,st));self.assertEqual(len(values),1);self.assertEqual(st["relayed"],1);cloud.assert_not_called()
+        with patch.dict(S.os.environ,{"INVOICE_RELAY_KEY":"a"*64}),patch.object(S,"_download_via_mac_relay",side_effect=OSError),patch.object(S,"_download_invoice_link",side_effect=OSError):
+            st=state();self.assertFalse(list(S._iter_invoice_payloads(msg,str(msg["Subject"]),str(msg["From"]),body,True,st)));self.assertEqual(st["relay_failed"],1);self.assertEqual(st["client_links"][0]["url"],URL)
+
     def test_failure_and_attachment_retained(self):
         msg=message()
         msg.add_attachment(PDF,maintype="application",subtype="pdf",filename="old.pdf")

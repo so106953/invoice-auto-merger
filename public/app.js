@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=48";
+        "/vendor/pdf.worker.min.js?v=49";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -310,7 +310,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=48";
+            "/vendor/pdf.worker.min.js?v=49";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -2152,7 +2152,7 @@
       let totalUpdated = 0;
       let totalZips = 0;
       let totalSkipped = 0;
-      let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0, totalDirect = 0;
+      let totalLinked = 0, totalLinkFailed = 0, totalLinkDeferred = 0, totalDirect = 0, totalRelay = 0;
       let anyHasMore = false;
       const errors = [];
 
@@ -2182,6 +2182,7 @@
           totalZips += Number(data.unpacked_zips || 0);
           totalSkipped += Number(data.skipped_known || 0);
           totalLinked += Number(data.links_downloaded || 0);
+          totalRelay += Number(data.links_relayed || 0);
           totalLinkFailed += Number(data.links_failed || 0);
           totalLinkDeferred += Number(data.links_deferred || 0);
           if (data.has_more) anyHasMore = true;
@@ -2249,7 +2250,7 @@
       const linkTip = (totalLinkFailed ? `（${totalLinkFailed} 个发票链接云端和本机均未取得有效文件，请核对网络或邮件）` : "") + (totalLinkDeferred ? `（${totalLinkDeferred} 个链接暂未下载）` : "");
       const errTip = (errors.length ? `（部分失败：${errors[0]}）` : "") + linkTip;
       if (totalAdded > 0) {
-        const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接${totalDirect ? "·本机直连" : ""}）` : "");
+        const zipNote = (totalZips > 0 ? `（含 ${totalZips} 个压缩包自动解压）` : "") + (totalLinked > 0 ? `（含邮件下载链接${totalRelay ? "·Mac 中转" : ""}${totalDirect ? "·本机直连" : ""}）` : "");
         const msg = `新归集 ${totalAdded} 张发票${zipNote}，已按当前规则排列。${moreTip}${errTip}`;
         sendAppNotification(`${activeTrip.destination}出差收到新发票`, msg);
         toast(msg);
