@@ -264,21 +264,105 @@
     return ret("", eventTime, "未识别日期");
   }
 
-  function extractAmount(text, extraContext) {
-    const nospace = `${text || ""}\n${extraContext || ""}`.replace(/[\s\u00A0\u3000]+/g, "");
-    const pats = [
-      /(?:价税合计|小写|消费合计|付款合计|合计金额|实付金额|总金额|发票金额|结账金额|房费合计|共计|票价|应付金额)[^\d￥¥]{0,16}[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
-      /[￥¥](\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)/g,
-      /(\d{1,6}\.\d{1,2})元/g,
-    ];
-    for (const pat of pats) {
-      const matches = [...nospace.matchAll(pat)];
-      if (matches.length) {
-        const val = parseFloat(matches[matches.length - 1][1].replace(/,/g, ""));
-        if (val > 0 && val < 1000000) return Math.round(val * 100) / 100;
+  const AMOUNT_VERSION = 52;
+  const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
+  const amountValue = "[:=]?\\s*[【\\[(]?\\s*[¥￥]?\\s*(" + amountNumber + ")(?![\\d.,%])";
+  const amountText = value => normalizeExtracted(value).replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g, "$1");
+  const cents = s => {
+    const n = Number(String(s).replace(/,/g,""));
+    return Number.isFinite(n) && n >= 0 && n < 1000000 ? Math.round(n*100) : null;
+  };
+  const unique = xs => [...new Set(xs.filter(n=>n!==null))];
+  const moneyMatches = (text, labels) => unique([...text.matchAll(new RegExp("(?:"+labels+")\\s*"+amountValue,"g"))].map(m=>cents(m[1])));
+  function chineseAmount(value) {
+    const digits = {零:0,壹:1,贰:2,叁:3,肆:4,伍:5,陆:6,柒:7,捌:8,玖:9};
+    const units = {拾:10,佰:100,仟:1000};
+    const m = value.match(/^([零壹贰叁肆伍陆柒捌玖拾佰仟万]+)[元圆]([零壹贰叁肆伍陆柒捌玖角分整正]*)$/);
+    if (!m) return null;
+    let total=0,section=0,n=null,lastUnit=10000;
+    for (const ch of m[1]) {
+      if (ch in digits) {
+        if (n!==null && n!==0) return null;
+        n=digits[ch];
+      } else if (ch==="万") {
+        if (total || !section && !n) return null;
+        total=(section+(n||0))*10000; section=0;n=null;lastUnit=10000;
+      } else {
+        if (!n || units[ch]>=lastUnit) return null;
+        section+=n*units[ch];n=null;lastUnit=units[ch];
       }
     }
-    return null;
+    const fraction=m[2].match(/^(?:([壹贰叁肆伍陆柒捌玖])角)?(?:零?([壹贰叁肆伍陆柒捌玖])分)?(?:整|正)?$/);
+    if (!fraction) return null;
+    const result=(total+section+(n||0))*100+(digits[fraction[1]]||0)*10+(digits[fraction[2]]||0);
+    return result<100000000?result:null;
+  }
+  function extractAmountEvidence(text, filename, category, layout="") {
+    // 票面金额独立解析：禁止将邮件、文件属性和同压缩包其他票据与票面金额混在一起。
+    const raw=amountText(text), lines=amountText(layout);
+    const variants=[raw,lines].filter(Boolean);
+    // 坐标重建行优先于 PDF 内部绘制顺序；没有明确字段时才回退原文字顺序。
+    const layoutMatches=labels=>unique(lines.split(/\r?\n/).flatMap(line=>moneyMatches(line,labels)));
+    const find=labels=> {
+      const positioned=layoutMatches(labels);
+      return positioned.length?positioned:moneyMatches(raw,labels);
+    };
+    const result=(n,source,warning="")=>({amount:n===null?null:n/100,amount_source:source,amount_warning:warning,amount_version:AMOUNT_VERSION});
+    const conflict=()=>result(null,"","票面存在不同的总金额，请核对原件");
+    if (category!=="hotel_folio" && variants.some(v=>/(?:价税合计|小写|含税总金额|发票金额|实付金额)\s*[）)]?\s*[:=]?\s*(?:[¥￥]\s*)?[-−]|(?:价税合计|小写)\s*[）)]?\s*[:=]?\s*[-−]\s*[¥￥]?\s*\d/.test(v)))
+      return result(null,"","负数或红字发票金额，请人工核对");
+    const taxLayout=variants.some(v=>/价税合计|税额|税率|不含税|未税金额/.test(v));
+    const formal=/^dzfp[_-]/i.test(filename)||variants.some(v=>/电子发票|增值税|发票号码|价税合计/.test(v));
+    const upper=unique(variants.flatMap(v=>[...v.matchAll(/(?:价税合计\s*[（(]?\s*大写[）)]?|大写[）)]?)\s*[:=]?\s*([零壹贰叁肆伍陆柒捌玖拾佰仟万元圆角分整正]+)/g)].map(m=>chineseAmount(m[1]))));
+    const grossLabels="价税合计(?:金额)?(?:\\s*[（(]\\s*小写\\s*[）)])?|(?<!不)含税总金额|(?<!不)含税合计金额|(?<!不)含税合计|(?<!不)含税总价";
+    const lowerLabels="小写\\s*[）)]?";
+    const positioned=unique([...layoutMatches(grossLabels),...layoutMatches(lowerLabels)]);
+    const gross=moneyMatches(raw,grossLabels),lower=moneyMatches(raw,lowerLabels);
+    const totals=unique([...(positioned.length?positioned:[...gross,...lower]),...upper]);
+    const isAux=["hotel_folio","taxi_itinerary","toll_itinerary"].includes(category);
+    // 明确的两项合计可用于交叉验证；不能把项目行的单价、税率、单项税额误作总额。
+    const net=find("不含税合计|合计不含税|未税合计|不含税金额|未税金额|金额合计(?=\\s*[:=])");
+    const tax=find("税额合计|合计税额|税额(?=\\s*[:=])");
+    const subtotal=unique(lines.split(/\r?\n/).flatMap(row=>{
+      if(!/^\s*合计\s*[:=]?\s*[¥￥]/.test(row)) return [];
+      const matches=[...row.matchAll(new RegExp("[¥￥]\\s*("+amountNumber+")(?![\\d.,%])","g"))].map(m=>cents(m[1]));
+      return matches.length===2 && matches.every(n=>n!==null) && matches[0]+matches[1]<100000000?[matches[0]+matches[1]]:[];
+    }));
+    const explicitSum=net.length===1 && tax.length===1 && net[0]+tax[0]<100000000?net[0]+tax[0]:null;
+    const aggregateLabels=variants.some(v=>/不含税合计|合计不含税|未税合计|金额合计/.test(v)) && variants.some(v=>/税额合计|合计税额/.test(v));
+    const sums=taxLayout && formal && !isAux?unique([(!totals.length||aggregateLabels)?explicitSum:null,...subtotal]):[];
+    if (totals.length>1 || sums.length>1 || (totals.length && sums.length && totals[0]!==sums[0])) return conflict();
+    if (totals.length===1) return result(totals[0],positioned.length||gross.length||lower.length?"票面价税合计（小写）":"票面金额大写");
+    if (taxLayout && formal && !isAux) {
+      if(sums.length===1) return result(sums[0],"票面不含税合计＋税额");
+      return result(null,"","未能确认价税合计；不把税额、单价或未税金额当作报销金额");
+    }
+    const labels=category==="hotel_folio"
+      ?"消费合计|房费合计|结账金额|费用合计|总消费|消费总额|应收合计|应收金额|账单总额|总金额|消费总计|合计金额|共计"
+      :"消费合计|付款合计|合计金额|实付金额|总金额|发票金额|结账金额|房费合计|共计|票价|应付金额|开票金额|费用合计|金额总计";
+    const explicit=find(labels);
+    if (explicit.length>1) return conflict();
+    if (explicit.length===1) return result(explicit[0],"票面明确金额");
+    // 水单可能同时包含消费、预授权、退款、余额；只有实际消费合计才可作为配对金额。
+    if(category==="hotel_folio" && /押金|预授权|退款|余额|找零|付款|支付/.test(raw+" "+lines))
+      return result(null,"","水单含押金、付款或余额，消费总额待核对");
+    const fallback=unique(variants.flatMap(v=>[...v.matchAll(new RegExp("(?<![-−])[¥￥]\\s*("+amountNumber+")(?![\\d.,%])|(?<![\\d.,-−])("+amountNumber+")(?![\\d.,%])\\s*元","g"))].map(m=>cents(m[1]||m[2]))));
+    if(fallback.length>1) return conflict();
+    if(fallback.length===1 && (!formal || isAux || category==="train")) return result(fallback[0],"票面唯一货币金额");
+    // 票根规范文件名中的金额，独立于邮件其它票据。
+    if(category==="toll" || category==="toll_itinerary") {
+      const file=normalizeExtracted(filename).match(new RegExp("(?:[+_ -])("+amountNumber+")元(?:\\.pdf)?$","i"));
+      if(file && cents(file[1])!==null) return result(cents(file[1]),"通行费文件名金额");
+    }
+    return result(null,"","未识别出明确总金额，请核对原件");
+  }
+  function refreshAmountEvidence(inv,fresh) {
+    if(inv.amount_manual) return false;
+    if(fresh.amount_version!==AMOUNT_VERSION) return false;
+    const previous=inv.amount;
+    if (Number.isFinite(previous) && previous!==fresh.amount) inv.previous_amount=previous;
+    for(const k of ["amount","amount_source","amount_warning","amount_version"]) inv[k]=fresh[k];
+    return previous!==inv.amount;
   }
 
   function extractHotelKey(text, filename) {
@@ -304,12 +388,13 @@
     }
     if (/通行费|高速公路|过路费|收费站/.test(own) && /行程单|通行明细|通行记录|通行清单|收费明细/.test(own)) return "toll_itinerary";
     const fuelKws = ["成品油", "汽油", "柴油", "车用乙醇汽油", "92#", "95#", "98#", "0#柴油", "中国石化", "中石化", "中国石油", "中石油", "中国海油", "加油站", "加油费", "油票", "油费", "燃油费"];
-    if (fuelKws.some((k) => full.includes(k))) return "fuel";
+    const ownLodging=/住宿服务|住宿费|房费|酒店发票|酒店水单|结账单|宾客账单|入住日期|离店日期/.test(own);
+    if (!ownLodging && fuelKws.some(k=>own.includes(k))) return "fuel";
 
     const folioKws = ["水单", "宾客账单", "消费明细", "住宿明细", "结账单", "入住登记", "客账单", "离店结算", "房费明细", "guestfolio", "folio", "账单明细"];
     const hotelKws = ["住宿服务", "住宿费", "酒店", "宾馆", "旅馆", "客栈", "民宿", "房费", "全季", "亚朵", "汉庭", "如家", "维也纳", "希尔顿", "万豪", "桔子", "华住"];
-    const isFolio = folioKws.some((k) => fullLower.includes(k));
-    const isHotel = hotelKws.some((k) => full.includes(k));
+    const isFolio = folioKws.some(k=>own.toLowerCase().includes(k));
+    const isHotel = hotelKws.some(k=>own.includes(k));
 
     // 正式发票强特征：dzfp_ 电子发票文件名、发票号码、价税合计、税额、销售方/购买方信息
     const fnFolio = /水单|账单|结账|folio|明细/.test(fn);
@@ -321,15 +406,18 @@
       /购买方|销售方|购方|销方|纳税人识别号|统一社会信用代码/.test(rawTextNoSpace),
       /税率|税额/.test(rawTextNoSpace),
     ].filter(Boolean).length;
-    const isFormalInvoice = !fnFolio && (invoiceSignals >= 2 || /^dzfp[_-]/i.test(fn));
+    const strongFormal = /^dzfp[_-]/i.test(fn) ||
+      (/价税合计/.test(rawTextNoSpace) && /电子发票|增值税(?:普通|专用)发票/.test(rawTextNoSpace) && /发票号码|发票代码/.test(rawTextNoSpace));
+    const isFormalInvoice = strongFormal || (!fnFolio && invoiceSignals >= 2);
 
     if (isFolio || isHotel) {
       // 有正式发票特征 → 酒店住宿发票（即便正文里出现“住宿明细/房费明细”等字样）
       if (isFormalInvoice) return "hotel_invoice";
-      if (isFolio && (isHotel || full.includes("水单") || full.includes("房号") || full.includes("离店"))) return "hotel_folio";
+      if (isFolio && (isHotel || own.includes("水单") || own.includes("房号") || own.includes("离店") || /结账单|宾客账单/.test(own))) return "hotel_folio";
       if (isHotel) return "hotel_invoice";
     }
 
+    if (fuelKws.some(k=>full.includes(k)) && !/通行费|高速公路|过路费|铁路电子客票|网约车|出租车/.test(own)) return "fuel";
     const tollKws = ["通行费", "车辆通行费", "收费公路", "高速公路", "高速费", "过路费", "路桥费", "路桥", "etc", "入口站", "出口站", "通行日期", "票根", "人工收费", "txffp", "车牌号", "收费站"];
     // 票根网通行费电子发票专属命名格式：如 G0002310010_831a838bddbc17cd10a22d09ce15d9dd.pdf
     // 或压缩包/文件名中带车牌号（如 苏EP9550_...）
@@ -350,7 +438,7 @@
     const taxiKws = ["打车", "出租车", "网约车", "滴滴", "高德打车", "曹操出行", "t3出行", "享道出行", "首汽约车", "客运服务", "旅客运输服务", "乘车人"];
     if (taxiItinKws.some((k) => fullLower.includes(k))) return "taxi_itinerary";
     if (taxiKws.some((k) => fullLower.includes(k))) return "taxi";
-
+    if (hotelKws.some(k=>full.includes(k))) return isFormalInvoice?"hotel_invoice":folioKws.some(k=>fullLower.includes(k))?"hotel_folio":"hotel_invoice";
     return "other";
   }
 
@@ -413,7 +501,7 @@
     return data;
   }
 
-  function analyzeInvoiceMeta(text, filename, extraContext, destination="") {
+  function analyzeInvoiceMeta(text, filename, extraContext, destination="", amountBody=null, amountLayout="") {
     text=normalizeExtracted(text);
     filename=normalizeExtracted(filename);
     extraContext=normalizeExtracted(extraContext);
@@ -428,7 +516,7 @@
     }
     // 可信电子发票邮件的单票链接：原件优先，只有票面缺失才取正文明确字段。
     const linkedSingle = extraContext.includes("正文链接单票") && category === "fuel";
-    let amount = extractAmount(text, extraContext);
+    let amountMeta = extractAmountEvidence(amountBody ?? text, filename, category, amountLayout);
     let linkedDateFromMail=false;
     if (linkedSingle) {
       const body = extraContext.replace(/\s/g, "");
@@ -442,8 +530,8 @@
         }
       }
       const mailAmount = [...new Set([...body.matchAll(/开票金额[:：]?[【\[]?[￥¥]?(\d{1,7}(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])/g)].map(m=>Number(m[1].replace(/,/g,""))))];
-      const ownAmount = extractAmount(text, "");
-      amount = ownAmount != null ? ownAmount : (mailAmount.length===1 && mailAmount[0]>0 && mailAmount[0]<1000000 ? mailAmount[0] : extractAmount(text, extraContext));
+      if (amountMeta.amount == null && !/不同|税额/.test(amountMeta.amount_warning) && mailAmount.length===1 && mailAmount[0]>0 && mailAmount[0]<1000000)
+        amountMeta={amount:mailAmount[0],amount_source:"单票邮件明确开票金额（待核对）",amount_warning:"",amount_version:AMOUNT_VERSION};
       if (!evidence.issue_date) {
         const mailDate = [...new Set([...body.matchAll(/开票日期[:：]?[【\[]?(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})/g)].map(m=>normalizeDateStr(m[1],m[2],m[3])).filter(Boolean))];
         if (mailDate.length===1) { evidence.issue_date=mailDate[0]; linkedDateFromMail=true; }
@@ -462,7 +550,7 @@
       date_source: linkedDateFromMail ? "邮件正文（待核对）" : evidence.issue_date ? "开票日期" : evidence.travel_date ? "实际出行日期" : dt.date_source,
       checkin_date: dt.checkin_date || "",
       checkout_date: dt.checkout_date || "",
-      amount,
+      ...amountMeta,
       hotel_key: hotelKey,
     };
   }
@@ -624,6 +712,9 @@
           conflicts.add("城市不同"); continue;
         }
         if (!strong && b.folio_hint && placeA && !sameCity) continue;
+        if ((a.amount_warning && !a.amount_manual && /不同|税额|押金|负数|旧金额/.test(a.amount_warning)) || (b.amount_warning && !b.amount_manual && /不同|税额|押金|负数|旧金额/.test(b.amount_warning))) {
+          if (!strong) { conflicts.add("总金额待核对"); continue; }
+        }
         const archive=parent.from_archive && parent.from_archive===child.from_archive;
         const amount=a.amount>0 && b.amount>0 && Math.abs(a.amount-b.amount)<0.01;
         const name=hotel && a.hotel_name && a.hotel_name===b.hotel_name;
@@ -777,6 +868,7 @@
       const cat = inv.category || "other";
       const isAux = auxCats.has(cat);
       if (isAux) auxCount += 1;
+      if (inv.amount_warning && !inv.amount_manual) issues.push("第 "+(i+1)+" 张："+inv.amount_warning);
       if (inv.number_warning && !inv.number_manual) issues.push("第 "+(i+1)+" 张："+inv.number_warning);
       if (inv.route_review) issues.push(`第 ${i+1} 张「${f.name}」${inv.route_review}`);
       if (!inv.date) issues.push(`第 ${i + 1} 张「${f.name}」缺少开票/出行日期`);
@@ -926,12 +1018,28 @@
     }
   }
 
+  // 根据 PDF 文字坐标重建同一行，用于避免 PDF 内部绘制顺序将税额与小写总额错接。
+  function amountRows(items) {
+    const rows=[];
+    const valid=items.filter(i=>i.str?.trim() && i.transform?.length>=6 && Number.isFinite(i.transform[4]) && Number.isFinite(i.transform[5]));
+    for(const item of valid) {
+      const x=item.transform[4],y=item.transform[5],h=Math.abs(item.height||item.transform[3]||8);
+      const row=rows.find(r=>Math.abs(r.y-y)<=Math.min(2.5,Math.max(1,h*0.23)));
+      const cell={x,end:x+Math.abs(item.width||0),text:item.str,h};
+      if(row) row.cells.push(cell); else rows.push({y,cells:[cell]});
+    }
+    return rows.sort((a,b)=>b.y-a.y).map(r=>{
+      const cells=r.cells.sort((a,b)=>a.x-b.x);
+      return cells.map((c,i)=>((i && c.x-cells[i-1].end>Math.max(1.5,c.h*0.18))?" ":"")+c.text).join("");
+    }).join("\n");
+  }
+
   async function extractPdfTextInBrowser(arrayBuffer, opts = {}) {
     const rawDateHint = extractPdfRawCreationHint(arrayBuffer);
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=46";
+        "/vendor/pdf.worker.min.js?v=52";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -942,11 +1050,12 @@
     });
     const pdf = await loadingTask.promise;
     const maxPages = Math.min(pdf.numPages, 6);
-    const parts = [];
+    const parts = [], amountLayouts=[];
     for (let i = 1; i <= maxPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       parts.push(content.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join(""));
+      amountLayouts.push(amountRows(content.items));
     }
     // 无文字层的扫描件 / 照片转 PDF（如手机扫描的酒店结账单）自动触发浏览器端 OCR
     const extractedLen = parts.join("").replace(/[\s\u00A0\u3000]+/g, "").length;
@@ -958,6 +1067,7 @@
         ocrUsed = true;
       }
     }
+    const amountBody=normalizeExtracted(parts.join("\n"));
     // 补充 PDF Info 元数据（CreationDate/ModDate/Title/Subject），对无文字层/轮廓字体发票极其有效
     try {
       const meta = await pdf.getMetadata();
@@ -969,7 +1079,7 @@
     } catch (_) {
       if (rawDateHint) parts.push(rawDateHint);
     }
-    return { text: normalizeExtracted(parts.join("\n")), pageCount: pdf.numPages, ocrUsed };
+    return { text: normalizeExtracted(parts.join("\n")), amountBody, amountLayout:amountLayouts.join("\n"), pageCount: pdf.numPages, ocrUsed };
   }
 
   async function mergeInvoicesLossless(fileRecords) {
@@ -1391,6 +1501,7 @@
     formatLocalDateYMD: formatDateYMD,
     parseTripCommand,
     analyzeInvoiceMeta,
+    AMOUNT_VERSION, refreshAmountEvidence, amountRows,
     readNumber,
     sortInvoicesByItinerary,
     validateInvoicesBeforeMerge,

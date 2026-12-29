@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=51";
+        "/vendor/pdf.worker.min.js?v=52";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=51";
+            "/vendor/pdf.worker.min.js?v=52";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -477,9 +477,10 @@
       ["购方地址",inv.buyer_address],["销售方",inv.seller_name],["销方税号",inv.seller_tax],
       ["销方地址",inv.seller_address],["酒店名称",inv.hotel_name],["住宿地址",inv.hotel_address],
       ["城市来源",inv.city_source],["入住日期",inv.checkin_date],["离店日期",inv.checkout_date],
-      ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason]
+      ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason],["金额来源",inv.amount_source],["修正前金额",Number.isFinite(inv.previous_amount)?"¥"+inv.previous_amount.toFixed(2):""]
     ].filter(([,value])=>value);
-    const warning=inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"";
+    const warning=(inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"")+
+      (inv.amount_warning && !inv.amount_manual?'<div class="date-note">'+esc(inv.amount_warning)+'</div>':"");
     if(!rows.length) return warning;
     return warning+'<details class="evidence"><summary>识别详情与配对依据</summary><dl>'+
       rows.map(([label,value])=>'<dt>'+label+'</dt><dd>'+esc(value)+'</dd>').join("")+'</dl></details>';
@@ -492,7 +493,7 @@
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
     ).join("") || "导入发票后可在这里预览。";
   }
 
@@ -1069,6 +1070,10 @@
         const raw = e.target.value.trim();
         const num = raw === "" ? null : Math.round(parseFloat(raw) * 100) / 100;
         files[idx].invoice.amount = num != null && !Number.isNaN(num) && num >= 0 ? num : null;
+        inv.amount_manual=inv.amount!==null;
+        inv.amount_source=inv.amount_manual?"手动确认金额":"";
+        inv.amount_warning="";
+        inv.amount_version=inv.amount_manual?E.AMOUNT_VERSION:0;
         sortCurrent();
         invalidateMerged();
         await persistState();
@@ -1468,7 +1473,21 @@
       .join(" ");
   }
 
-  function refreshEvidence(inv, fresh) {
+  function analyzeExtractedInvoice(extracted,name,ctx) {
+    return E.analyzeInvoiceMeta(extracted.text,name,ctx,activeTrip.destination,extracted.amountBody ?? extracted.text,extracted.amountLayout || "");
+  }
+
+  function refreshEvidence(inv, fresh, hasReadableBody=true) {
+    // Legacy manual amounts lacked a flag. Keep the previous number for audit when a verified re-read changes it.
+    // Never replace a previously OCR'd image amount using PDF metadata alone on startup.
+    if (hasReadableBody || fresh.amount != null) E.refreshAmountEvidence(inv,fresh);
+    else if (!inv.amount_manual && inv.amount_version!==E.AMOUNT_VERSION) {
+      if (Number.isFinite(inv.amount)) inv.previous_amount=inv.amount;
+      inv.amount=null;
+      inv.amount_source="";
+      inv.amount_warning="旧金额尚未重新核对，请点击重新识别或手动确认原件金额";
+    }
+
     if (!inv.number_manual) {
       if (fresh.number || fresh.reference_number || fresh.number_warning || !(inv.number||inv.reference_number)) {
         const id=fresh.number||fresh.reference_number||"";
@@ -1535,7 +1554,7 @@
           !existing.invoice ||
           !existing.invoice.date ||
           existing.invoice.category === "other" ||
-          existing.invoice.amount == null;
+          (!existing.invoice.amount_manual && (existing.invoice.amount == null || existing.invoice.amount_version !== E.AMOUNT_VERSION));
         if (needsFix && mergedCtx !== (existing.extra_ctx || "").trim()) {
           existing.extra_ctx = mergedCtx;
           if (!existing.from_archive && item.from_archive) existing.from_archive = item.from_archive;
@@ -1544,8 +1563,8 @@
             const buf = (await getFileBuffer(existing)) || item.buffer;
             extracted = await E.extractPdfTextInBrowser(buf);
           } catch (_) {}
-          const fresh = E.analyzeInvoiceMeta(extracted.text, existing.name, mergedCtx, activeTrip.destination);
-          if (existing.invoice) refreshEvidence(existing.invoice,fresh);
+          const fresh = analyzeExtractedInvoice(extracted,existing.name,mergedCtx);
+          if (existing.invoice && extracted.pageCount>0 && extracted.amountBody!==undefined) refreshEvidence(existing.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
           if (!existing.invoice) existing.invoice = fresh;
           else {
             if (!existing.invoice.date && fresh.date) existing.invoice.date = fresh.date;
@@ -1555,7 +1574,7 @@
               existing.invoice.category_label = fresh.category_label;
               existing.invoice.category_icon = fresh.category_icon;
             }
-            if (existing.invoice.amount == null && fresh.amount != null) existing.invoice.amount = fresh.amount;
+
           }
           updated += 1;
         }
@@ -1568,7 +1587,7 @@
       } catch (_) {}
 
       await saveBlobData(blobKey, item.buffer);
-      const invMeta = E.analyzeInvoiceMeta(extracted.text, item.name, extraCtx, activeTrip.destination);
+      const invMeta = analyzeExtractedInvoice(extracted,item.name,extraCtx);
 
       const rec = {
         id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1835,14 +1854,14 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44;
+        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf, { onStatus: (msg) => toast(msg) });
-              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "", activeTrip.destination);
-              if (f.invoice) refreshEvidence(f.invoice,fresh);
+              const fresh = analyzeExtractedInvoice(extracted,f.name,f.extra_ctx || f.from_archive || "");
+              if (f.invoice) refreshEvidence(f.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
               if (!f.invoice) f.invoice = fresh;
               else {
                 if (!f.invoice.category_manual && fresh.category && fresh.category !== "other") {
@@ -1858,7 +1877,7 @@
                 }
                 if (!f.invoice.date && fresh.date) f.invoice.date = fresh.date;
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
-                if (f.invoice.amount == null && fresh.amount != null) f.invoice.amount = fresh.amount;
+
               }
             } catch (_) {}
           }
@@ -2460,16 +2479,16 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.fields_version !== 44;
+        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
               const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false });
-              const fresh = E.analyzeInvoiceMeta(extracted.text, f.name, f.extra_ctx || f.from_archive || "", activeTrip.destination);
+              const fresh = analyzeExtractedInvoice(extracted,f.name,f.extra_ctx || f.from_archive || "");
               if (f.invoice) {
                 const prior=JSON.stringify(f.invoice);
-                refreshEvidence(f.invoice,fresh);
+                refreshEvidence(f.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
                 if (JSON.stringify(f.invoice)!==prior) autoFixed++;
               }
               if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
@@ -2488,7 +2507,7 @@
                 }
                 if (!f.invoice.date && fresh.date) { f.invoice.date = fresh.date; autoFixed += 1; }
                 if (!f.invoice.time && fresh.time) f.invoice.time = fresh.time;
-                if (f.invoice.amount == null && fresh.amount != null) f.invoice.amount = fresh.amount;
+
               }
             } catch (_) {}
           }
@@ -2502,6 +2521,7 @@
         else if (seenFuel) { fuelMisplaced = true; break; }
       }
       if (autoFixed > 0 || (fuelMisplaced && !activeTrip.rule && !activeTrip.manual_order_locked)) {
+        invalidateMerged();
         sortCurrent();
         await persistState();
         renderTrip();
