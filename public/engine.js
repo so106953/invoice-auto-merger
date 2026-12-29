@@ -1247,10 +1247,10 @@
 
   async function extractPdfTextInBrowser(arrayBuffer, opts = {}) {
     const rawDateHint = extractPdfRawCreationHint(arrayBuffer);
-    if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
+    if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0, scanOnly:true };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=55";
+        "/vendor/pdf.worker.min.js?v=56";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -1259,12 +1259,13 @@
       cMapPacked: true,
       standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/",
     });
-    const pdf = await loadingTask.promise;
+    try {
+    const pdf = await withTimeout(loadingTask.promise,25000,"PDF读取超时");
     const maxPages = Math.min(pdf.numPages, 6);
     const parts = [], amountLayouts=[];
     for (let i = 1; i <= maxPages; i++) {
       const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
+      const content = await withTimeout(page.getTextContent(),20000,"PDF文字读取超时");
       parts.push(content.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join(""));
       amountLayouts.push(amountRows(content.items));
     }
@@ -1294,6 +1295,7 @@
       if (rawDateHint) parts.push(rawDateHint);
     }
     return { text: normalizeExtracted(parts.join("\n")), amountBody, amountLayout:amountLayouts.join("\n"), pageCount: pdf.numPages, ocrUsed, ocrError, scanOnly };
+    } finally { await loadingTask.destroy().catch(()=>{}); }
   }
 
   async function mergeInvoicesLossless(fileRecords) {
@@ -1478,11 +1480,28 @@
     return u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47;
   }
 
+  function isHeicBuffer(buf) {
+    if (!buf || buf.byteLength<16) return false;
+    const bytes=new Uint8Array(buf,0,Math.min(128,buf.byteLength));
+    const ascii=(i)=>String.fromCharCode(...bytes.subarray(i,i+4));
+    if(ascii(4)!=="ftyp") return false;
+    const size=new DataView(buf).getUint32(0,false);
+    const brands=["heic","heix","hevc","hevx","heim","heis","hevm","hevs","mif1","msf1"];
+    // Exclude AVIF/MP4 even if they use the generic mif1 brand.
+    if(["avif","avis"].includes(ascii(8)))return false;
+    const known=brands.includes(ascii(8));
+    for(let i=16;i+4<=Math.min(bytes.length,size);i+=4) {
+      if(["avif","avis"].includes(ascii(i)))return false;
+      if(brands.slice(0,8).includes(ascii(i)))return true;
+    }
+    return known;
+  }
   function detectFileMagic(buf) {
     if (isZipBuffer(buf)) return "zip";
     if (isPdfBuffer(buf)) return "pdf";
     if (isJpgBuffer(buf)) return "jpg";
     if (isPngBuffer(buf)) return "png";
+    if (isHeicBuffer(buf)) return "heic";
     return "unknown";
   }
 
@@ -1529,7 +1548,34 @@
     return 0;
   }
 
+  async function convertHeicToPng(arrayBuffer) {
+    if(typeof document==="undefined")throw new Error("此环境无法解码 HEIC，请将照片导出为 PDF、JPG 或 PNG");
+    const url=URL.createObjectURL(new Blob([arrayBuffer],{type:"image/heic"}));
+    const image=new Image();
+    let canvas;
+    try {
+      await withTimeout(new Promise((resolve,reject)=>{
+        image.onload=resolve;
+        image.onerror=()=>reject(new Error("当前浏览器无法直接读取 HEIC，请从照片分享时选择兼容格式，或存为 PDF"));
+        image.src=url;
+      }),20000,"HEIC 读取超时，请导出为 PDF 或 JPG 后重试");
+      const w=image.naturalWidth,h=image.naturalHeight;
+      if(!w||!h||w*h>20000000) throw new Error("该 HEIC 照片尺寸过大，请先保存为 PDF 或 JPEG");
+      canvas=document.createElement("canvas");
+      canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext("2d");
+      if(!ctx) throw new Error("无法分配图片转换空间，请先保存为 PDF");
+      ctx.drawImage(image,0,0);
+      const blob=await withTimeout(new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("HEIC 转换失败，请导出为 PDF")),"image/png")),20000,"HEIC 转换超时");
+      return await blob.arrayBuffer();
+    } finally {
+      image.src="";URL.revokeObjectURL(url);
+      if(canvas){canvas.width=1;canvas.height=1;}
+    }
+  }
+
   async function convertImageToPdfBuffer(arrayBuffer, kind) {
+    if(kind==="heic") { arrayBuffer=await convertHeicToPng(arrayBuffer);kind="png"; }
     if (!globalScope.PDFLib) throw new Error("PDF 引擎正在加载，请稍后重试");
     const { PDFDocument, degrees } = globalScope.PDFLib;
     const pdfDoc = await PDFDocument.create();
@@ -1575,7 +1621,7 @@
     return `${y}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
   }
 
-  async function extractPdfsFromZipBuffer(arrayBuffer, archiveName, depth = 0, strictBudget = null) {
+  async function extractPdfsFromZipBuffer(arrayBuffer, archiveName, depth = 0, strictBudget = null, includePhotos=false) {
     if (!globalScope.JSZip || depth > 3) return [];
     const out = [];
     const metaByStem = new Map();
@@ -1623,21 +1669,22 @@
         continue;
       }
 
-      if (/\.(jpg|jpeg|png|gif|ofd|xlsx|xls|doc|docx)$/i.test(lower)) continue;
+      if (/\.(gif|ofd|xlsx|xls|doc|docx)$/i.test(lower) || (!includePhotos && /\.(jpg|jpeg|png|heic|heif)$/i.test(lower))) continue;
 
       try {
         const innerBuf = await entry.async("arraybuffer");
         const magic = detectFileMagic(innerBuf);
         if (magic === "zip" || lower.endsWith(".zip")) {
-          const nested = await extractPdfsFromZipBuffer(innerBuf, base, depth + 1, strictBudget);
+          const nested = await extractPdfsFromZipBuffer(innerBuf, base, depth + 1, strictBudget, includePhotos);
           out.push(...nested);
-        } else if (magic === "pdf") {
-          const pdfName = lower.endsWith(".pdf") ? base : `${base}.pdf`;
+        } else if (magic === "pdf" || (includePhotos && ["jpg","png","heic"].includes(magic))) {
+          const buffer=magic==="pdf"?innerBuf:await convertImageToPdfBuffer(innerBuf,magic);
+          const pdfName = lower.endsWith(".pdf") ? base : magic==="pdf"?`${base}.pdf`:`${base.replace(/\.[^.]+$/,"")}.pdf`;
           pendingPdfs.push({
             name: pdfName,
             stem: lower.replace(/\.[^.]+$/, ""),
             parentDir,
-            buffer: innerBuf,
+            buffer,
             from_archive: archiveName,
             zip_inner_path: norm,
             zip_entry_date: formatZipEntryDate(entry.date),

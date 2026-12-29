@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=55";
+        "/vendor/pdf.worker.min.js?v=56";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=55";
+            "/vendor/pdf.worker.min.js?v=56";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -360,7 +360,7 @@
     el.textContent = msg;
     el.classList.remove("hidden");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+    toast._t = setTimeout(() => el.classList.add("hidden"), /未导入|导入失败|已接收文件/.test(msg)?8000:2800);
   }
 
   function esc(str) {
@@ -386,7 +386,7 @@
   const W = window.InvoiceWorkspace;
   let parked = [], templates = [], reportForm = W.defaultForm;
   let managing = false, initializing = true, undo = null;
-  const busy = () => initializing || managing || importing || archiving || isSyncingEmail ||
+  const busy = (ignoreUploadQueue=false) => initializing || managing || importing || archiving || isSyncingEmail || (!ignoreUploadQueue && pendingManualImports.length>0) ||
     ["btn-resort","btn-merge-export","btn-preview-merged"].some(id => $(id).disabled);
 
   function sortCurrent() {
@@ -1053,7 +1053,7 @@
       });
       const scanButton=card.querySelector(".scan-recheck");
       if(scanButton) scanButton.onclick=async()=>{
-        if(busy()) return toast("请等待当前操作完成");
+        if(busy()||scanRecovering) return toast("正在识别另一张票据，请稍后重试");
         attemptedScans.add(f.id);
         await recoverOneScan(f);
       };
@@ -1559,8 +1559,10 @@
 
   const attemptedScans=new Set();
   let scanRecoveryTimer=null;
+  let scanRecovering=false;
   function needsScanRecovery(f) {
     const inv=f.invoice||{};
+    if(inv.scan_only && !inv.ocr_version) return true;
     return inv.scan_only && (!inv.ocr_version || inv.ocr_version!==E.OCR_VERSION) &&
       (!inv.category_manual && (inv.category_warning || inv.category==="other")) ||
       inv.scan_only && inv.ocr_version!==E.OCR_VERSION &&
@@ -1568,12 +1570,17 @@
   }
   async function recoverOneScan(f) {
     const trip=activeTrip;
-    if(!trip||!trip.files.includes(f)) return false;
-    managing=true;
+    if(!trip||!trip.files.includes(f)||scanRecovering) return false;
+    scanRecovering=true;
+    let committing=false;
     try {
       const buf=await getFileBuffer(f);
       if(!buf) {toast("原件缓存暂不可用，未修改数据");return false;}
-      const ex=await E.extractPdfTextInBrowser(buf,{onStatus:toast});
+      const ex=await E.extractPdfTextInBrowser(buf,{onStatus:msg=>{if(!busy())toast(msg);}});
+      // OCR 可以在用户上传下一张时运行；只在结果落库时互斥。
+      while(activeTrip===trip && trip.files.includes(f) && busy()) await new Promise(r=>setTimeout(r,250));
+      if(activeTrip!==trip || !trip.files.includes(f)) return false;
+      managing=true;committing=true;
       const fresh=analyzeExtractedInvoice(ex,f.name,f.extra_ctx||f.from_archive||"");
       if(!ex.ocrUsed) {
         f.invoice.ocr_version=E.OCR_VERSION;
@@ -1592,13 +1599,13 @@
     } catch(_) {
       toast("扫描件识别未完成，原件及已保存数据不变");
       return false;
-    } finally {managing=false;}
+    } finally {if(committing) managing=false;scanRecovering=false;}
   }
   function scheduleScanRecovery() {
     clearTimeout(scanRecoveryTimer);
     const next=async()=>{
       if(!activeTrip?.files?.length||!activeTrip.files.some(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id))) return;
-      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||dialog.open) {
+      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||scanRecovering||dialog.open) {
         scanRecoveryTimer=setTimeout(next,4000);return;
       }
       const f=activeTrip.files.find(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id));
@@ -1652,7 +1659,7 @@
           let extracted = { text: "", pageCount: existing.pageCount || 1 };
           try {
             const buf = (await getFileBuffer(existing)) || item.buffer;
-            extracted = await E.extractPdfTextInBrowser(buf);
+            extracted = await E.extractPdfTextInBrowser(buf,{allowOcr:false});
           } catch (_) {}
           const fresh = analyzeExtractedInvoice(extracted,existing.name,mergedCtx);
           if (existing.invoice && extracted.pageCount>0 && extracted.amountBody!==undefined) refreshEvidence(existing.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
@@ -1672,13 +1679,17 @@
         continue;
       }
 
-      let extracted = { text: "", pageCount: 1 };
+      let extracted = { text: "", pageCount: 1, scanOnly:true, ocrError:"正文暂未读取，可重新识别" };
       try {
-        extracted = await E.extractPdfTextInBrowser(item.buffer, { onStatus: (msg) => toast(msg) });
+        extracted = await E.extractPdfTextInBrowser(item.buffer, { allowOcr: false });
       } catch (_) {}
 
       await saveBlobData(blobKey, item.buffer);
       const invMeta = analyzeExtractedInvoice(extracted,item.name,extraCtx);
+      if(extracted.scanOnly && !extracted.ocrUsed) {
+        invMeta.ocr_version=0;
+        invMeta.ocr_error="原件已保存，等待图片文字识别";
+      }
 
       const rec = {
         id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1693,17 +1704,27 @@
         invoice: invMeta,
       };
       activeTrip.files.push(rec);
+      // 每张原件单独提交，后续文件或OCR失败也不丢已成功上传的记录。
+      try { await persistState(); }
+      catch(err) {
+        activeTrip.files=activeTrip.files.filter(f=>f!==rec);
+        blobCache.delete(blobKey);
+        await E.blobDelete(blobKey).catch(()=>{});
+        throw err;
+      }
       existingByHash.set(hash, rec);
       added += 1;
     }
 
     if (added > 0 || updated > 0) {
+      if(source==="manual"){ $("invoice-search").value="";isInvoiceListCollapsed=false; }
       invalidateMerged();
       undo = null;
       sortCurrent();
     }
     await persistState();
     renderTrip();
+    scheduleScanRecovery();
     if (added > 0 && updated > 0) {
       toast(`成功导入 ${added} 张新发票，并补全识别 ${updated} 张已有发票！`);
     } else if (added > 0) {
@@ -1869,9 +1890,12 @@
     header.scrollIntoView({ block: "start" });
   });
   let importing = false;
+  const pendingManualImports=[];
+  let importQueueTimer=null;
+  let silentMailFetch=null;
   let archiving = false;
   $("btn-end-trip").addEventListener("click", async () => {
-    if (initializing || managing || importing || isSyncingEmail || $("btn-resort").disabled || $("btn-merge-export").disabled || $("btn-preview-merged").disabled) {
+    if (busy()) {
       return toast("请等待票据处理完成再封存");
     }
     archiving = true;
@@ -1894,48 +1918,67 @@
     const list = Array.from(e.target.files || []);
     e.target.value = "";
     if (!list.length) return;
-    if (busy()) return toast("票据处理中，请稍后重试");
-    importing = true;
-    try {
-      await importFiles(list);
-    } catch (err) {
-      toast(`导入失败：${err.message}`);
-    } finally {
-      importing = false;
+    if (!activeTrip && !initializing) return toast("请先开启出差行程");
+    pendingManualImports.push({list,tripId:activeTrip?.id});
+    if (busy(true)) {
+      toast("已接收文件，当前操作结束后将自动导入，请保持页面打开");
+      // 只中断尚在等待网络响应的自动邮件扫描；已经取得的票据照常保存。
+      silentMailFetch?.abort();
     }
+    drainManualImports();
   });
 
-  async function importFiles(list) {
-    toast(`正在识别 ${list.length} 个文件（支持 PDF / ZIP / JPG / PNG 照片）...`);
-    const entries = [];
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      const buf = await f.arrayBuffer();
-      const cleanName = E.cleanMaybeEncodedName(f.name);
-      const kind = E.detectFileMagic(buf);
-      if (kind === "zip") {
-        const zipLabel = cleanName.toLowerCase().endsWith(".zip") ? cleanName : `${cleanName}.zip`;
-        const extracted = await E.extractPdfsFromZipBuffer(buf, zipLabel);
-        entries.push(...extracted);
-      } else if (kind === "pdf") {
-        const pdfName = cleanName.toLowerCase().endsWith(".pdf") ? cleanName : `${cleanName}.pdf`;
-        entries.push({ name: pdfName, buffer: buf, from_archive: "" });
-      } else if (kind === "jpg" || kind === "png") {
-        try {
-          toast(`正在将照片无损转为原版 PDF (${i + 1}/${list.length})...`);
-          const pdfBuf = await E.convertImageToPdfBuffer(buf, kind);
-          const base = cleanName.replace(/\.[^.]+$/, "");
-          entries.push({ name: `${base}.pdf`, buffer: pdfBuf, from_archive: "" });
-        } catch (err) {
-          toast(`照片 ${cleanName} 转换失败：${err.message}`);
-        }
-      }
-    }
-    if (!entries.length) {
-      toast("所选文件或压缩包内未找到有效 PDF 发票或图片");
+  async function drainManualImports() {
+    clearTimeout(importQueueTimer);
+    if (!pendingManualImports.length) return;
+    if (busy(true)) {
+      importQueueTimer=setTimeout(drainManualImports,250);
       return;
     }
-    await addPdfBuffers(entries, "manual");
+    const {list,tripId}=pendingManualImports.shift();
+    if (!activeTrip || (tripId && activeTrip.id!==tripId)) {
+      toast("行程已变更，未导入文件，请在目标行程重新选择");
+      return drainManualImports();
+    }
+    importing=true;
+    try { await importFiles(list); }
+    catch(err) { toast(`导入失败：${err?.message||"本地保存失败"}`); }
+    finally {
+      importing=false;
+      scheduleScanRecovery();
+      if(pendingManualImports.length) drainManualImports();
+    }
+  }
+
+  async function importFiles(list) {
+    toast(`正在读取 ${list.length} 个文件（支持 PDF / ZIP / JPG / PNG / HEIC）...`);
+    const failures=[];
+    let added=0, updated=0, valid=0;
+    for (let i=0;i<list.length;i++) {
+      const f=list[i], cleanName=E.cleanMaybeEncodedName(f.name)||`水单${i+1}`;
+      try {
+        const buf=await f.arrayBuffer();
+        const kind=E.detectFileMagic(buf);
+        let entries=[];
+        if(kind==="zip") {
+          entries=await E.extractPdfsFromZipBuffer(buf,cleanName.toLowerCase().endsWith(".zip")?cleanName:`${cleanName}.zip`,0,null,true);
+        } else if(kind==="pdf") {
+          entries=[{name:cleanName.toLowerCase().endsWith(".pdf")?cleanName:`${cleanName}.pdf`,buffer:buf,from_archive:""}];
+        } else if(["jpg","png","heic"].includes(kind)) {
+          toast(`正在将照片转为 PDF（${i+1}/${list.length}）...`);
+          const pdfBuf=await E.convertImageToPdfBuffer(buf,kind);
+          entries=[{name:`${cleanName.replace(/\.[^.]+$/,"")}.pdf`,buffer:pdfBuf,from_archive:""}];
+        }
+        if(!entries.length) throw new Error("未找到可读取的 PDF 或照片");
+        valid+=entries.length;
+        const result=await addPdfBuffers(entries,"manual");
+        added+=result.added;updated+=result.updated;
+      } catch(err) {
+        failures.push(`${cleanName}：${err?.message||"读取失败"}`);
+      }
+    }
+    if(failures.length) toast(`已保存 ${added} 份；${failures.length} 个文件未导入：${failures[0]}`);
+    else if(valid) toast(added||updated?`已保存 ${added} 份原件${updated?`，补全 ${updated} 份`:""}；扫描件将在后台识别`:"所选文件已存在（自动去重）");
   }
 
   $("btn-resort").addEventListener("click", () =>
@@ -1950,7 +1993,7 @@
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
-              const extracted = await E.extractPdfTextInBrowser(buf, { onStatus: (msg) => toast(msg) });
+              const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr:!scanRecovering,onStatus: (msg) => toast(msg) });
               const fresh = analyzeExtractedInvoice(extracted,f.name,f.extra_ctx || f.from_archive || "");
               if (f.invoice) refreshEvidence(f.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
               if (!f.invoice) f.invoice = fresh;
@@ -2303,7 +2346,12 @@
           toast(`正在扫描第 ${ai + 1}/${accounts.length} 个邮箱（${maskEmailAddr(acc.username)}）...`);
         }
         try {
-          const resp = await fetch("/api/scan-email", {
+          if(pendingManualImports.length) break;
+          const ctrl=new AbortController();
+          if(silent) silentMailFetch=ctrl;
+          let data;
+          try { const resp = await fetch("/api/scan-email", {
+            signal:ctrl.signal,
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -2316,7 +2364,8 @@
               deleted_hashes: [...deletedInvoiceHashes],
             }),
           });
-          const data = await resp.json();
+          data = await resp.json();
+          } finally { if(silentMailFetch===ctrl) silentMailFetch=null; }
           if (!data.ok) {
             errors.push(`${maskEmailAddr(acc.username)}：${data.error || "同步失败"}`);
             continue;
@@ -2363,6 +2412,7 @@
           // Preserve normal attachments and download allowlisted failed links directly on this device.
           const candidates = Array.isArray(data.client_links) ? data.client_links.slice(0, 16) : [];
           for (const candidate of candidates) {
+            if(pendingManualImports.length) break;
             try {
               if (!silent) toast("云端下载失败，正在尝试本机直连发票平台…");
               const direct = await E.downloadInvoiceInBrowser(candidate);
@@ -2386,6 +2436,7 @@
         }
       }
 
+      if(pendingManualImports.length) forceAutoSyncPending=true;
       activeTrip.last_sync_time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
       await persistState();
       renderTrip();
@@ -2413,6 +2464,7 @@
       }
     } finally {
       isSyncingEmail = false;
+      if(pendingManualImports.length) drainManualImports();
       if (!silent && syncBtn) {
         syncBtn.disabled = false;
         syncBtn.innerHTML = origBtnText;
