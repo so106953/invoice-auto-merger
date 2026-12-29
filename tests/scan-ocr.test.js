@@ -49,3 +49,26 @@ test("打开排序模板时继续OCR，识别完成刷新排序预览，不将�
  assert.match(app,/if\(dialog.open && draft\) previewOrder\(\)/);
  assert.match(app,/扫描件识别中/);
 });
+
+test("Decimal-space evidence: unique enlarged gap before cents, same amount-column width, and repeated digits required",()=>{
+ const projection=(ranges,w=267)=>{const c=Array(w).fill(0);for(const [a,b] of ranges)for(let x=a;x<b;x++)c[x]=24;return c;};
+ const decimal=projection([[31,60],[69,101],[110,141],[176,204],[215,247]]);
+ const integer=projection([[31,60],[69,101],[110,141],[150,179],[188,220]]);
+ const otherGap=projection([[31,60],[95,127],[136,167],[176,204],[215,247]]);
+ assert.equal(E.hasFolioDecimalSpace(decimal,58,5,219),true);
+ assert.equal(E.hasFolioDecimalSpace(integer,58,5,219),false);
+ assert.equal(E.hasFolioDecimalSpace(otherGap,58,5,219),false);
+ assert.equal(E.hasFolioDecimalSpace(decimal,58,4,219),false);
+ assert.equal(E.hasFolioDecimalSpace(decimal,58,5,140),false);
+ assert.equal(E.confirmSpacedFolioTotal(12345,["12345","12345","12345"],2),12345);
+ assert.equal(E.confirmSpacedFolioTotal(12345,["12345","12345","12345"],1),null);
+ assert.equal(E.confirmSpacedFolioTotal(12345,["12345","12345","12345","123.46"],3),null);
+ assert.equal(E.confirmSpacedFolioTotal(12345,["12345","12345","12346"],3),null);
+});
+
+test("Unverified folio payment displayed independently and not treated as reimbursable consumption",()=>{
+ const inv=scan("某酒店结账单\n入住日期 2026-11-03\n离店日期 2026-11-04\n付款合计 123.45\n消费合计 印章遮挡");
+ assert.equal(inv.amount,null);assert.equal(inv.folio_payment,123.45);
+ const conflict=scan("某酒店结账单\n付款合计 123.45\n付款合计 500.00\n消费合计 印章遮挡");
+ assert.equal(conflict.folio_payment,null);assert.equal(conflict.amount,null);
+});

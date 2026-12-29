@@ -270,7 +270,7 @@
     return Boolean(inv && !inv.amount_manual &&
       (inv.amount_version < (inv.category === "toll_itinerary" ? AMOUNT_VERSION : 54) || !inv.amount_version));
   }
-  const OCR_VERSION = 57;
+  const OCR_VERSION = 58;
   const ROUTE_VERSION = 53;
   const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
   const amountValue = "[:=]?\\s*[【\\[(]?\\s*[¥￥]?\\s*(" + amountNumber + ")(?![\\d.,%])";
@@ -614,6 +614,8 @@
     // 可信电子发票邮件的单票链接：原件优先，只有票面缺失才取正文明确字段。
     const linkedSingle = extraContext.includes("正文链接单票") && category === "fuel";
     let amountMeta = extractAmountEvidence(amountBody ?? text, filename, category, amountLayout);
+    const paidCandidates=category==="hotel_folio"?unique([...(amountText(amountLayout||body)).matchAll(/(?:付款合计|支付合计|实付合计|已付合计|付款总额)\s*[:=]?\s*[¥￥]?\s*((?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2})(?![\d.,%])/g)].map(m=>cents(m[1]))):[];
+    const folio_payment=paidCandidates.length===1&&paidCandidates[0]>0?paidCandidates[0]/100:null;
     let linkedDateFromMail=false;
     if (linkedSingle) {
       const body = extraContext.replace(/\s/g, "");
@@ -649,6 +651,7 @@
       checkin_date: dt.checkin_date || "",
       checkout_date: dt.checkout_date || "",
       ...amountMeta,
+      folio_payment,
       hotel_key: hotelKey,
     };
   }
@@ -1164,18 +1167,64 @@
     })().catch(err=>{ _ocrWorkerPromise=null;throw err; });
     return _ocrWorkerPromise;
   }
-  function ocrLayoutRows(result) {
-    const data=result?.data||result||{};
-    // Tesseract文字块可能按左栏/右栏分开输出。按视觉坐标重新组合，确保合计行金额与标签相邻。
-    const items=(data.lines?.length?data.lines:data.words)||[];
-    const valid=items.filter(x=>x.text?.trim() && x.bbox && Number.isFinite(x.bbox.y0) && Number.isFinite(x.bbox.x0));
+  function ocrCoordinateRows(items) {
+    const valid=(items||[]).filter(x=>x.text?.trim() && x.bbox && Number.isFinite(x.bbox.y0) && Number.isFinite(x.bbox.x0));
     const rows=[];
     for(const item of valid) {
       const h=Math.max(1,item.bbox.y1-item.bbox.y0),cy=(item.bbox.y0+item.bbox.y1)/2;
       const row=rows.find(r=>Math.abs(r.cy-cy)<=Math.max(4,Math.min(r.h,h)*0.62));
       if(row) row.items.push(item);else rows.push({cy,h,items:[item]});
     }
-    return rows.sort((a,b)=>a.cy-b.cy).map(row=>row.items.sort((a,b)=>a.bbox.x0-b.bbox.x0).map(x=>x.text.trim()).join(" ")).join("\n");
+    return rows.sort((a,b)=>a.cy-b.cy).map(row=>{
+      const items=row.items.sort((a,b)=>a.bbox.x0-b.bbox.x0);
+      return {...row,items,text:items.map(x=>x.text.trim()).join(" "),bbox:{x0:Math.min(...items.map(i=>i.bbox.x0)),x1:Math.max(...items.map(i=>i.bbox.x1)),y0:Math.min(...items.map(i=>i.bbox.y0)),y1:Math.max(...items.map(i=>i.bbox.y1))}};
+    });
+  }
+  function ocrLayoutRows(result) {
+    const data=result?.data||result||{};
+    return ocrCoordinateRows(data.lines?.length?data.lines:data.words).map(row=>row.text).join("\n");
+  }
+  function folioCropGeometry(data,paymentCents) {
+    const pay=/付款合计|支付合计|实付合计|已付合计|付款总额/;
+    const spend=/消费合计|费用合计|房费合计|消费总计|消费总额/;
+    const compact=t=>amountText(t).replace(/\s/g,"");
+    const words=data.words?.length?data.words:(data.lines||[]).flatMap(l=>l.words||[]);
+    // Engines can split a label across words and a decimal across several tokens.
+    // Rebuild visual rows and locate a contiguous amount token span.
+    const wordRows=ocrCoordinateRows(words),lineRows=ocrCoordinateRows(data.lines||[]);
+    const candidateRows=[wordRows,lineRows];
+    for(const rows of candidateRows) {
+      const paid=rows.filter(r=>pay.test(compact(r.text)));
+      const totals=rows.filter(r=>spend.test(compact(r.text)));
+      if(paid.length!==1||totals.length!==1)continue;
+      const a=paid[0],b=totals[0];
+      if(Math.abs(a.cy-b.cy)<Math.max(a.h,b.h))continue;
+      const spans=wordRows.filter(r=>Math.abs(r.cy-a.cy)<=Math.max(5,a.h*.65)).flatMap(r=>{
+        const items=r.items,out=[];
+        for(let i=0;i<items.length;i++)for(let j=i;j<Math.min(i+4,items.length);j++){
+          if(j>i&&items[j].bbox.x0-items[j-1].bbox.x1>r.h*.85)break;
+          const value=items.slice(i,j+1).map(w=>w.text).join("").replace(/[¥￥\s]/g,"");
+          if(!/^(?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2}$/.test(value)||cents(value)!==paymentCents)continue;
+          const ws=items.slice(i,j+1);
+          out.push({x0:ws[0].bbox.x0,x1:ws.at(-1).bbox.x1,y0:Math.min(...ws.map(w=>w.bbox.y0)),y1:Math.max(...ws.map(w=>w.bbox.y1))});
+        }
+        return out;
+      });
+      if(!spans.length)continue;
+      const box=spans.sort((a,b)=>b.x1-a.x1)[0];
+      const aLine=lineRows.find(r=>pay.test(compact(r.text)))||a;
+      const bLine=lineRows.find(r=>spend.test(compact(r.text)))||b;
+      const labelBounds=(row,regex)=>{
+        const first=(data.lines||[]).find(l=>regex.test(compact(l.text)));
+        const label=(first?.words||[]).filter(w=>w.bbox.x1<box.x0*.65 && /[\u3400-\u9fff]/.test(w.text));
+        if(!label.length)return null;
+        return Math.min(...label.map(w=>w.bbox.y0));
+      };
+      const ap=labelBounds(aLine,pay),bp=labelBounds(bLine,spend);
+      const tight=ap!==null&&bp!==null?{y0:bp+box.y0-ap,y1:bp+box.y1-ap}:null;
+      return {box,target:b.bbox,tight};
+    }
+    return null;
   }
   function normalizeReceiptOcr(text) {
     // 有限修正常见扫描错字与日期标点；只在明确的日期字段或日期列内处理。
@@ -1207,6 +1256,46 @@
     return agreeing.length>=2?exact[0]:null;
   }
 
+  function hasFolioDecimalSpace(counts,digitH,digitCount,expectedWidth) {
+    // A faded decimal can still leave its printed character-width slot.
+    // Verify the independent subtotal's glyph positions, not merely its text.
+    if(digitCount<3||digitCount>7||digitH<10)return false;
+    const cutoff=Math.max(3,Math.ceil(digitH*.09)),runs=[];
+    let start=null;
+    for(let x=0;x<=counts.length;x++){
+      if(counts[x]>=cutoff&&start===null)start=x;
+      if(!(counts[x]>=cutoff)&&start!==null){runs.push([start,x]);start=null;}
+    }
+    const merged=[];
+    for(const run of runs){
+      const last=merged.at(-1);
+      if(last&&run[0]-last[1]<=digitH*.065)last[1]=run[1];
+      else merged.push(run);
+    }
+    const glyphs=merged.filter(([a,b])=>b-a>=digitH*.18);
+    if(glyphs.length!==digitCount)return false;
+    const median=a=>{const b=[...a].sort((x,y)=>x-y);return b[Math.floor(b.length/2)];};
+    const widths=glyphs.map(([a,b])=>b-a),width=median(widths);
+    if(widths.some(v=>v<width*.52||v>width*1.55))return false;
+    const span=glyphs.at(-1)[1]-glyphs[0][0];
+    if(span<expectedWidth*.85||span>expectedWidth*1.15)return false;
+    const gaps=glyphs.slice(1).map((g,i)=>g[0]-glyphs[i][1]),decimalIndex=digitCount-3;
+    const ordinary=gaps.filter((_,i)=>i!==decimalIndex),gap=gaps[decimalIndex];
+    // Only a single enlarged gap immediately before the last two digits is
+    // evidence. A normal integer, ambiguous comma, or mis-segmented glyph fails.
+    return ordinary.every(v=>v>=0&&v<=width*.55)&&gap>=Math.max(width*.73,median(ordinary)*2.2)&&gap<=width*1.8;
+  }
+
+  function confirmSpacedFolioTotal(paymentCents,reads,spaces) {
+    if(!Number.isSafeInteger(paymentCents)||paymentCents<=0||spaces<2)return null;
+    const clean=reads.map(s=>String(s).trim().replace(/ /g,""));
+    const exact=clean.filter(v=>/^(?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2}$/.test(v)).map(cents);
+    if(exact.some(v=>v!==paymentCents))return null;
+    // Only unpunctuated digits from at least three OCR passes confirm the
+    // geometry; their decimal slot is independently measured from the image.
+    return clean.filter(v=>v===String(paymentCents)).length>=3?paymentCents:null;
+  }
+
   async function ocrPdfFirstPage(pdf, onStatus) {
     if (typeof document === "undefined") return {text:"",layout:"",error:"当前环境无法运行图片OCR"};
     let canvas=null;
@@ -1232,47 +1321,69 @@
       // Use the clearly printed payment's right-aligned amount column as a locator.
       // Re-read the consumption total in its own numeric cell rather than allowing red-stamp text from adjacent columns.
       if(/结账单|宾客账单|水单/.test(layout) && extractAmountEvidence(layout,"","hotel_folio",layout).amount==null) {
-        const lines=res?.data?.lines||[];
-        const payLine=lines.find(l=>/付款合计|支付合计|实付合计/.test(String(l.text).replace(/\s/g,"")));
-        const spendLine=lines.find(l=>/消费合计|费用合计|房费合计/.test(String(l.text).replace(/\s/g,"")));
         const rows=layout.split("\n");
-        const payIndex=rows.findIndex(l=>/付款合计|支付合计|实付合计/.test(l));
-        const spendIndex=rows.findIndex((l,i)=>i>payIndex&&/消费合计|费用合计|房费合计/.test(l));
         const payLabel="付款合计|支付合计|实付合计|已付合计|付款总额";
+        const spendLabel=/消费合计|费用合计|房费合计|消费总计|消费总额/;
+        const spendIndexes=rows.map((r,i)=>spendLabel.test(amountText(r))?i:-1).filter(i=>i>=0);
         const before=moneyMatches(amountText(layout),payLabel);
-        const payWord=payLine?.words?.find(w=>cents(String(w.text).trim())===before[0]);
-        if(before.length===1 && before[0]>0 && payWord?.bbox && spendLine?.bbox && payIndex>=0 && spendIndex>payIndex) {
+        const geometry=before.length===1?folioCropGeometry(res?.data||{},before[0]):null;
+        if(before.length===1 && before[0]>0 && geometry && spendIndexes.length===1) {
           let crop=null;
           try {
-            const digitH=payWord.bbox.y1-payWord.bbox.y0;
-            const left=Math.max(0,Math.floor(payWord.bbox.x0-digitH*.45));
-            const right=Math.min(canvas.width,Math.ceil(payWord.bbox.x1+digitH*.35));
-            const y=Math.max(0,Math.floor(spendLine.bbox.y0-digitH*.20));
-            const end=Math.min(canvas.height,Math.ceil(spendLine.bbox.y1+digitH*.12));
-            if(right>left && end>y && end-y<canvas.height*.12) {
-              crop=document.createElement("canvas");crop.width=right-left;crop.height=end-y;
+            const {box,target,tight}=geometry;
+            const digitH=Math.max(8,box.y1-box.y0);
+            // Use different margins and resolutions; Safari's rasterizer may
+            // render punctuation and red-stamp edges differently from Chromium.
+            const passes=[
+              [.45,.35,.20,.12,1,165], [.45,.35,.20,.12,1,175], [.45,.35,.20,.12,1,185],
+              [.9,.55,.35,.25,2,165], [.9,.55,.35,.25,2,185], [.65,.55,.35,.25,2,205],
+              [.65,.55,.35,.25,2,0], [.25,.35,.10,.10,3,145], [.25,.35,.10,.10,3,195], [.25,.35,.10,.10,3,215]
+            ];
+            const readCell=async(target,stopEarly)=>{
+              const reads=[];let spaces=0;
+              for(const [lm,rm,tm,bm,resize,threshold] of passes) {
+              const left=Math.max(0,Math.floor(box.x0-digitH*lm)),right=Math.min(canvas.width,Math.ceil(box.x1+digitH*rm));
+              const y=Math.max(0,Math.floor(target.y0-digitH*tm)),end=Math.min(canvas.height,Math.ceil(target.y1+digitH*bm));
+              if(right<=left||end<=y||end-y>=canvas.height*.12)continue;
+              crop=crop||document.createElement("canvas");crop.width=(right-left)*resize;crop.height=(end-y)*resize;
               const cc=crop.getContext("2d",{willReadFrequently:true});
-              const reads=[];
-              for(const threshold of [165,175,185]) {
-                cc.drawImage(canvas,left,y,right-left,end-y,0,0,crop.width,crop.height);
-                if(threshold) {
-                  const im=cc.getImageData(0,0,crop.width,crop.height);
-                  for(let i=0;i<im.data.length;i+=4) {
-                    const v=im.data[i]*.299+im.data[i+1]*.587+im.data[i+2]*.114;
-                    const n=v<threshold?0:255;im.data[i]=im.data[i+1]=im.data[i+2]=n;
-                  }
-                  cc.putImageData(im,0,0);
+              cc.fillStyle="#fff";cc.fillRect(0,0,crop.width,crop.height);
+              if(resize>1) {
+                const high=page.getViewport({scale:scale*resize});
+                await page.render({canvasContext:cc,viewport:high,transform:[1,0,0,1,-left*resize,-y*resize]}).promise;
+              } else cc.drawImage(canvas,left,y,right-left,end-y,0,0,crop.width,crop.height);
+              suppressRedStamp(cc,crop.width,crop.height);
+              if(threshold){
+                const im=cc.getImageData(0,0,crop.width,crop.height);
+                for(let i=0;i<im.data.length;i+=4){
+                  const v=im.data[i];
+                  const n=v<threshold?0:255;im.data[i]=im.data[i+1]=im.data[i+2]=n;
                 }
-                await worker.setParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:"0123456789.,",preserve_interword_spaces:"1"});
-                const reread=await withTimeout(worker.recognize(crop),12000,"水单金额区域识别超时");
-                const value=String(reread?.data?.text||"").trim().replace(/ /g,"");
-                reads.push(value);
+                cc.putImageData(im,0,0);
+                if(resize===1){
+                  const counts=Array(crop.width).fill(0);
+                  for(let y=0;y<crop.height;y++)for(let x=0;x<crop.width;x++)if(im.data[(y*crop.width+x)*4]===0)counts[x]++;
+                  if(hasFolioDecimalSpace(counts,digitH,String(before[0]).length,box.x1-box.x0))spaces++;
+                }
               }
-              const confirmed=confirmCroppedFolioTotal(before[0],reads);
-              if(confirmed!==null) {
-                rows[spendIndex]="消费合计 "+(confirmed/100).toFixed(2);
-                layout=rows.join("\n");amountRepaired=true;
+              await worker.setParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:"0123456789.,",preserve_interword_spaces:"1"});
+              const reread=await withTimeout(worker.recognize(crop),12000,"水单金额区域识别超时");
+              reads.push(String(reread?.data?.text||"").trim().replace(/ /g,""));
+              // Verify each 3-pass group independently; conflicting decimal reads must not be accepted.
+              if(stopEarly&&reads.length===3&&(confirmCroppedFolioTotal(before[0],reads)!==null||confirmSpacedFolioTotal(before[0],reads,spaces)!==null))break;
               }
+              return {reads,spaces};
+            };
+            const first=await readCell(target,true),reads=first.reads;
+            let confirmed=confirmCroppedFolioTotal(before[0],reads)??confirmSpacedFolioTotal(before[0],reads,first.spaces);
+            if(confirmed===null&&tight){
+              const precise=await readCell(tight,true);
+              reads.push(...precise.reads);
+              confirmed=confirmCroppedFolioTotal(before[0],reads)??confirmSpacedFolioTotal(before[0],reads,first.spaces+precise.spaces);
+            }
+            if(confirmed!==null){
+              rows[spendIndexes[0]]="消费合计 "+(confirmed/100).toFixed(2);
+              layout=rows.join("\n");amountRepaired=true;
             }
           } catch(_) {} finally {if(crop){crop.width=1;crop.height=1;}await worker.setParameters({tessedit_char_whitelist:"",tessedit_pageseg_mode:"3"}).catch(()=>{});}
         }
@@ -1822,7 +1933,7 @@
     formatLocalDateYMD: formatDateYMD,
     parseTripCommand,
     analyzeInvoiceMeta,
-    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, amountNeedsRefresh, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr, confirmCroppedFolioTotal,
+    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, amountNeedsRefresh, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr, confirmCroppedFolioTotal, folioCropGeometry, hasFolioDecimalSpace, confirmSpacedFolioTotal,
     readNumber,
     sortInvoicesByItinerary,
     validateInvoicesBeforeMerge,

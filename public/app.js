@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=57";
+        "/vendor/pdf.worker.min.js?v=58";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=57";
+            "/vendor/pdf.worker.min.js?v=58";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -490,11 +490,40 @@
     return description ? `<small class="route-caption">${esc(description)}</small>` : "";
   }
 
+  function folioReviewControl(f) {
+    const inv=f.invoice||{};
+    if(inv.category!=="hotel_folio"||inv.amount!=null||!inv.ocr_version)return "";
+    const pay=Number.isFinite(inv.folio_payment)?`<small>票面付款合计 ¥${inv.folio_payment.toFixed(2)}（不是已确认消费额）</small>`:"";
+    return `<div class="folio-review" data-file-id="${esc(f.id)}">${pay}<div class="folio-review-actions"><button type="button" class="btn btn-secondary folio-review-original">核对原件</button><input class="folio-review-amount" aria-label="核对后填写消费合计" placeholder="消费合计" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal"><button type="button" class="btn btn-secondary folio-review-save">保存</button></div></div>`;
+  }
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(f.invoice.scan_only && !f.invoice.ocr_version && !f.invoice.category_manual ? "扫描件识别中" : E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.category_warning && !f.invoice.category_manual ? `<small class="date-note">${esc(f.invoice.category_warning)}</small>` : ""}${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${f.invoice.scan_only && !f.invoice.ocr_version ? `<small class="date-note">原件已保存，正在识别图片文字</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(f.invoice.scan_only && !f.invoice.ocr_version && !f.invoice.category_manual ? "扫描件识别中" : E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.category_warning && !f.invoice.category_manual ? `<small class="date-note">${esc(f.invoice.category_warning)}</small>` : ""}${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${f.invoice.scan_only && !f.invoice.ocr_version ? `<small class="date-note">原件已保存，正在识别图片文字</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}${folioReviewControl(f)}</li>`
     ).join("") || "导入发票后可在这里预览。";
+    for(const control of $("order-preview").querySelectorAll(".folio-review")){
+      const f=activeTrip.files.find(file=>String(file.id)===control.dataset.fileId);
+      if(!f)continue;
+      control.querySelector(".folio-review-original").onclick=async()=>{
+        const buf=await getFileBuffer(f);
+        if(!buf)return toast("原件暂不可用");
+        dialog.close();openPdfPreview(buf,f.name,f.name);
+      };
+      control.querySelector(".folio-review-save").onclick=async()=>{
+        if(busy())return toast("当前保存完成后再确认");
+        const raw=control.querySelector(".folio-review-amount").value.trim();
+        if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(raw))return toast("请核对原件后填写消费合计金额");
+        const inv=f.invoice,old={...inv};
+        if(!activeTrip.files.includes(f))return;
+        const value=Math.round(Number(raw)*100)/100;
+        managing=true;
+        try{
+          Object.assign(inv,{amount:value,amount_manual:true,amount_source:"手动核对原件消费合计",amount_warning:"",amount_version:E.AMOUNT_VERSION});
+          sortCurrent();invalidateMerged();await persistState();renderTrip();if(dialog.open&&draft)previewOrder();toast("水单消费金额已保存");
+        }catch(_){Object.assign(inv,old);toast("保存失败，请重试");}
+        finally{managing=false;}
+      };
+    }
   }
 
   function drawRanks() {
@@ -1507,6 +1536,7 @@
       inv.amount_source="";
       inv.amount_warning="旧金额尚未重新核对，请点击重新识别或手动确认原件金额";
     }
+    if(hasReadableBody && fresh.category==="hotel_folio") inv.folio_payment=fresh.folio_payment;
     if(fresh.scan_only!==undefined) inv.scan_only=fresh.scan_only;
     if(fresh.ocr_version || !inv.ocr_version) inv.ocr_version=fresh.ocr_version||0;
     if(fresh.ocr_version) inv.ocr_error=fresh.ocr_error||"";
