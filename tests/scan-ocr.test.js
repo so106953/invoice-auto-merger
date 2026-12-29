@@ -34,3 +34,18 @@ test("OCR资源固定同域、按需缓存，首次邮箱轮询先于旧扫描�
  assert.match(app,/initializing=false;\s*setupAutoEmailPoller\(\);\s*scheduleScanRecovery\(\)/);
  assert.match(sw,/\/vendor\/ocr-v5\//);
 });
+
+test("红章覆盖合计：局部OCR至少一条明确小数与独立付款一致，另一遍数字重复确认",()=>{
+ assert.equal(E.confirmCroppedFolioTotal(12345,["123.45","12345","12345"]),12345);
+ assert.equal(E.confirmCroppedFolioTotal(12345,["12345","12345","12345"]),null);
+ assert.equal(E.confirmCroppedFolioTotal(12345,["123.45","12345","120.45"]),null);
+ assert.equal(E.confirmCroppedFolioTotal(12345,["123.45","12145","12945"]),null);
+ assert.equal(E.confirmCroppedFolioTotal(12345,["120.45","12045","12045"]),null);
+});
+test("打开排序模板时继续OCR，识别完成刷新排序预览，不将未识别扫描件称为正式发票",()=>{
+ const app=fs.readFileSync(path.join(__dirname,"../public/app.js"),"utf8");
+ const schedule=app.slice(app.indexOf("  function scheduleScanRecovery()"),app.indexOf("  async function addPdfBuffers"));
+ assert.doesNotMatch(schedule,/dialog.open/);
+ assert.match(app,/if\(dialog.open && draft\) previewOrder\(\)/);
+ assert.match(app,/扫描件识别中/);
+});

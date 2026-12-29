@@ -270,7 +270,7 @@
     return Boolean(inv && !inv.amount_manual &&
       (inv.amount_version < (inv.category === "toll_itinerary" ? AMOUNT_VERSION : 54) || !inv.amount_version));
   }
-  const OCR_VERSION = 54;
+  const OCR_VERSION = 57;
   const ROUTE_VERSION = 53;
   const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
   const amountValue = "[:=]?\\s*[【\\[(]?\\s*[¥￥]?\\s*(" + amountNumber + ")(?![\\d.,%])";
@@ -1195,6 +1195,18 @@
     ctx.putImageData(image,0,0);
   }
 
+  function confirmCroppedFolioTotal(paymentCents, reads) {
+    // At least one actual decimal result is required; digits-only results corroborate
+    // but must not determine the position of the decimal point.
+    if(!Number.isSafeInteger(paymentCents)||paymentCents<=0)return null;
+    const clean=reads.map(s=>String(s).trim().replace(/ /g,""));
+    const exact=clean.filter(v=>/^(?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2}$/.test(v)).map(cents);
+    if(!exact.length || exact.some(v=>v!==paymentCents))return null;
+    const digits=String(paymentCents);
+    const agreeing=clean.filter(v=>/^[\d,.]+$/.test(v)&&v.replace(/[.,]/g,"").replace(/^0+(?=\d)/,"")===digits);
+    return agreeing.length>=2?exact[0]:null;
+  }
+
   async function ocrPdfFirstPage(pdf, onStatus) {
     if (typeof document === "undefined") return {text:"",layout:"",error:"当前环境无法运行图片OCR"};
     let canvas=null;
@@ -1215,9 +1227,57 @@
       if(onStatus) onStatus("正在识别整张水单（含消费合计与印章区域）...");
       await worker.setParameters({tessedit_pageseg_mode:"3",preserve_interword_spaces:"1"});
       const res=await withTimeout(worker.recognize(canvas),120000,"OCR 识别超时");
-      const layout=normalizeReceiptOcr(ocrLayoutRows(res));
+      let layout=normalizeReceiptOcr(ocrLayoutRows(res)),amountRepaired=false;
       const raw=normalizeReceiptOcr(res?.data?.text||"");
-      return {text:layout||raw,layout,error:(!layout.trim()&&!raw.trim())?"OCR未识别到文字":""};
+      // Use the clearly printed payment's right-aligned amount column as a locator.
+      // Re-read the consumption total in its own numeric cell rather than allowing red-stamp text from adjacent columns.
+      if(/结账单|宾客账单|水单/.test(layout) && extractAmountEvidence(layout,"","hotel_folio",layout).amount==null) {
+        const lines=res?.data?.lines||[];
+        const payLine=lines.find(l=>/付款合计|支付合计|实付合计/.test(String(l.text).replace(/\s/g,"")));
+        const spendLine=lines.find(l=>/消费合计|费用合计|房费合计/.test(String(l.text).replace(/\s/g,"")));
+        const rows=layout.split("\n");
+        const payIndex=rows.findIndex(l=>/付款合计|支付合计|实付合计/.test(l));
+        const spendIndex=rows.findIndex((l,i)=>i>payIndex&&/消费合计|费用合计|房费合计/.test(l));
+        const payLabel="付款合计|支付合计|实付合计|已付合计|付款总额";
+        const before=moneyMatches(amountText(layout),payLabel);
+        const payWord=payLine?.words?.find(w=>cents(String(w.text).trim())===before[0]);
+        if(before.length===1 && before[0]>0 && payWord?.bbox && spendLine?.bbox && payIndex>=0 && spendIndex>payIndex) {
+          let crop=null;
+          try {
+            const digitH=payWord.bbox.y1-payWord.bbox.y0;
+            const left=Math.max(0,Math.floor(payWord.bbox.x0-digitH*.45));
+            const right=Math.min(canvas.width,Math.ceil(payWord.bbox.x1+digitH*.35));
+            const y=Math.max(0,Math.floor(spendLine.bbox.y0-digitH*.20));
+            const end=Math.min(canvas.height,Math.ceil(spendLine.bbox.y1+digitH*.12));
+            if(right>left && end>y && end-y<canvas.height*.12) {
+              crop=document.createElement("canvas");crop.width=right-left;crop.height=end-y;
+              const cc=crop.getContext("2d",{willReadFrequently:true});
+              const reads=[];
+              for(const threshold of [165,175,185]) {
+                cc.drawImage(canvas,left,y,right-left,end-y,0,0,crop.width,crop.height);
+                if(threshold) {
+                  const im=cc.getImageData(0,0,crop.width,crop.height);
+                  for(let i=0;i<im.data.length;i+=4) {
+                    const v=im.data[i]*.299+im.data[i+1]*.587+im.data[i+2]*.114;
+                    const n=v<threshold?0:255;im.data[i]=im.data[i+1]=im.data[i+2]=n;
+                  }
+                  cc.putImageData(im,0,0);
+                }
+                await worker.setParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:"0123456789.,",preserve_interword_spaces:"1"});
+                const reread=await withTimeout(worker.recognize(crop),12000,"水单金额区域识别超时");
+                const value=String(reread?.data?.text||"").trim().replace(/ /g,"");
+                reads.push(value);
+              }
+              const confirmed=confirmCroppedFolioTotal(before[0],reads);
+              if(confirmed!==null) {
+                rows[spendIndex]="消费合计 "+(confirmed/100).toFixed(2);
+                layout=rows.join("\n");amountRepaired=true;
+              }
+            }
+          } catch(_) {} finally {if(crop){crop.width=1;crop.height=1;}await worker.setParameters({tessedit_char_whitelist:"",tessedit_pageseg_mode:"3"}).catch(()=>{});}
+        }
+      }
+      return {text:layout||raw,layout,amountRepaired,error:(!layout.trim()&&!raw.trim())?"OCR未识别到文字":""};
     } catch(err) {
       const old=_ocrWorkerPromise;
       _ocrWorkerPromise=null;
@@ -1250,7 +1310,7 @@
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0, scanOnly:true };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=56";
+        "/vendor/pdf.worker.min.js?v=57";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -1271,7 +1331,7 @@
     }
     // 无文字层的扫描件 / 照片转 PDF（如手机扫描的酒店结账单）自动触发浏览器端 OCR
     const extractedLen = parts.join("").replace(/[\s\u00A0\u3000]+/g, "").length;
-    let ocrUsed=false,ocrError="";
+    let ocrUsed=false,ocrError="",ocrAmountRepaired=false;
     const scanOnly=extractedLen<12;
     if(scanOnly && opts.allowOcr!==false) {
       const ocr=await ocrPdfFirstPage(pdf,opts.onStatus);
@@ -1280,7 +1340,7 @@
         if(ocr.layout) amountLayouts.unshift(ocr.layout);
         ocrUsed=true;
       }
-      ocrError=ocr.error;
+      ocrError=ocr.error;ocrAmountRepaired=Boolean(ocr.amountRepaired);
     }
     const amountBody=normalizeExtracted(parts.join("\n"));
     // 补充 PDF Info 元数据（CreationDate/ModDate/Title/Subject），对无文字层/轮廓字体发票极其有效
@@ -1294,7 +1354,7 @@
     } catch (_) {
       if (rawDateHint) parts.push(rawDateHint);
     }
-    return { text: normalizeExtracted(parts.join("\n")), amountBody, amountLayout:amountLayouts.join("\n"), pageCount: pdf.numPages, ocrUsed, ocrError, scanOnly };
+    return { text: normalizeExtracted(parts.join("\n")), amountBody, amountLayout:amountLayouts.join("\n"), pageCount: pdf.numPages, ocrUsed, ocrError, scanOnly,ocrAmountRepaired };
     } finally { await loadingTask.destroy().catch(()=>{}); }
   }
 
@@ -1762,7 +1822,7 @@
     formatLocalDateYMD: formatDateYMD,
     parseTripCommand,
     analyzeInvoiceMeta,
-    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, amountNeedsRefresh, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr,
+    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, amountNeedsRefresh, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr, confirmCroppedFolioTotal,
     readNumber,
     sortInvoicesByItinerary,
     validateInvoicesBeforeMerge,

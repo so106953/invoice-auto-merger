@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=56";
+        "/vendor/pdf.worker.min.js?v=57";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=56";
+            "/vendor/pdf.worker.min.js?v=57";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -493,7 +493,7 @@
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.category_warning && !f.invoice.category_manual ? `<small class="date-note">${esc(f.invoice.category_warning)}</small>` : ""}${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(f.invoice.scan_only && !f.invoice.ocr_version && !f.invoice.category_manual ? "扫描件识别中" : E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.category_warning && !f.invoice.category_manual ? `<small class="date-note">${esc(f.invoice.category_warning)}</small>` : ""}${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${f.invoice.scan_only && !f.invoice.ocr_version ? `<small class="date-note">原件已保存，正在识别图片文字</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
     ).join("") || "导入发票后可在这里预览。";
   }
 
@@ -1488,6 +1488,10 @@
   function analyzeExtractedInvoice(extracted,name,ctx) {
     const fresh=E.analyzeInvoiceMeta(extracted.text,name,ctx,activeTrip.destination,extracted.amountBody ?? extracted.text,extracted.amountLayout || "");
     fresh.scan_only=Boolean(extracted.scanOnly);
+    if(extracted.ocrAmountRepaired && fresh.category==="hotel_folio" && fresh.amount!=null) {
+      fresh.amount_source="水单消费合计（金额列局部复识别，与付款核对一致）";
+      fresh.amount_warning="印章遮挡，金额经局部识别复核，请核对原件";
+    }
     fresh.ocr_version=(extracted.ocrUsed||extracted.ocrError)?E.OCR_VERSION:0;
     fresh.ocr_error=extracted.ocrError||"";
     return fresh;
@@ -1585,7 +1589,7 @@
       if(!ex.ocrUsed) {
         f.invoice.ocr_version=E.OCR_VERSION;
         f.invoice.ocr_error=ex.ocrError||"未识别到有效文字";
-        await persistState();renderTrip();
+        await persistState();renderTrip();if(dialog.open && draft) previewOrder();
         toast("OCR暂未成功，原件保留，可重试或手动确认");return false;
       }
       const inv=f.invoice;
@@ -1593,7 +1597,7 @@
       if(canUpdateCategory(inv,fresh)) {
         inv.category=fresh.category;inv.category_label=fresh.category_label;inv.category_icon=fresh.category_icon;
       }
-      sortCurrent();invalidateMerged();await persistState();renderTrip();
+      sortCurrent();invalidateMerged();await persistState();renderTrip();if(dialog.open && draft) previewOrder();
       toast(inv.amount!=null?"扫描件重新识别完成，已按轨迹排列":"已重新读取扫描件，金额仍需核对");
       return inv.amount!=null;
     } catch(_) {
@@ -1605,7 +1609,7 @@
     clearTimeout(scanRecoveryTimer);
     const next=async()=>{
       if(!activeTrip?.files?.length||!activeTrip.files.some(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id))) return;
-      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||scanRecovering||dialog.open) {
+      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||scanRecovering) {
         scanRecoveryTimer=setTimeout(next,4000);return;
       }
       const f=activeTrip.files.find(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id));
@@ -1688,7 +1692,11 @@
       const invMeta = analyzeExtractedInvoice(extracted,item.name,extraCtx);
       if(extracted.scanOnly && !extracted.ocrUsed) {
         invMeta.ocr_version=0;
-        invMeta.ocr_error="原件已保存，等待图片文字识别";
+        invMeta.ocr_error="原件已保存，正在等待图片文字识别";
+        if(invMeta.category==="hotel_invoice" && !invMeta.category_formal) {
+          invMeta.category="other";invMeta.category_label=E.CATEGORY_META.other.label;invMeta.category_icon=E.CATEGORY_META.other.icon;
+          invMeta.category_warning="住宿扫描件正在识别，暂未确认水单或发票";
+        }
       }
 
       const rec = {
