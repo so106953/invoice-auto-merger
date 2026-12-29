@@ -1,8 +1,8 @@
 // 原子更新：新版本核心资源全部取得后才激活，保留上一版离线降级。
-const CACHE_NAME = "invoice-webapp-v53";
-const PREVIOUS_CACHE = "invoice-webapp-v52";
+const CACHE_NAME = "invoice-webapp-v54";
+const PREVIOUS_CACHE = "invoice-webapp-v53";
 const CDN_CACHE_NAME = "invoice-cdn-v1";
-const ASSETS = ["/", "/index.html", "/style.css?v=53", "/engine.js?v=53", "/city-skyline.js?v=53", "/workspace.js?v=53", "/app.js?v=53", "/manifest.json", "/icon-192.png", "/vendor/pdf-lib.min.js?v=53", "/vendor/pdf.min.js?v=53", "/vendor/pdf.worker.min.js?v=53", "/vendor/jszip.min.js?v=53"];
+const ASSETS = ["/", "/index.html", "/style.css?v=54", "/engine.js?v=54", "/city-skyline.js?v=54", "/workspace.js?v=54", "/app.js?v=54", "/manifest.json", "/icon-192.png", "/vendor/pdf-lib.min.js?v=54", "/vendor/pdf.min.js?v=54", "/vendor/pdf.worker.min.js?v=54", "/vendor/jszip.min.js?v=54"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:"reload"})))).then(()=>self.skipWaiting()));
@@ -44,6 +44,16 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if(url.origin!==self.location.origin)return;
+  if(url.pathname.startsWith("/vendor/ocr-v5/")){
+    // 大模型按需下载，避免PWA升级时强制拉取12MB；缓存后断网也可进行OCR。
+    e.respondWith(caches.open("invoice-ocr-v5").then(async c=>{
+      const old=await c.match(e.request);if(old)return old;
+      const response=await fetch(e.request);
+      if(response.ok)e.waitUntil(c.put(e.request,response.clone()).catch(()=>{}));
+      return response;
+    }));
+    return;
+  }
   const isNavigation=e.request.mode==="navigate";
   // 带版本号的资源固定为同一发布版本，避免旧 HTML 混用新 JS。
   if(!isNavigation && url.searchParams.has("v")){

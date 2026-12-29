@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=53";
+        "/vendor/pdf.worker.min.js?v=54";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=53";
+            "/vendor/pdf.worker.min.js?v=54";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -477,7 +477,7 @@
       ["购方地址",inv.buyer_address],["销售方",inv.seller_name],["销方税号",inv.seller_tax],
       ["销方地址",inv.seller_address],["酒店名称",inv.hotel_name],["住宿地址",inv.hotel_address],
       ["城市来源",inv.city_source],["入住日期",inv.checkin_date],["离店日期",inv.checkout_date],
-      ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason],["金额来源",inv.amount_source],["修正前金额",Number.isFinite(inv.previous_amount)?"¥"+inv.previous_amount.toFixed(2):""]
+      ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason],["金额来源",inv.amount_source],["OCR说明",inv.ocr_error],["修正前金额",Number.isFinite(inv.previous_amount)?"¥"+inv.previous_amount.toFixed(2):""]
     ].filter(([,value])=>value);
     const warning=(inv.category_warning && !inv.category_manual?'<div class="date-note">'+esc(inv.category_warning)+'</div>':"")+(inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"")+
       (inv.amount_warning && !inv.amount_manual?'<div class="date-note">'+esc(inv.amount_warning)+'</div>':"");
@@ -1001,6 +1001,7 @@
         ${!route && !inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
         ${hints.has(f.id) ? `<div class="date-note">${esc(hints.get(f.id))}</div>` : ""}
         ${evidencePanel(inv)}
+        ${inv.scan_only && (!inv.amount_manual && inv.amount==null || inv.category_warning && !inv.category_manual || inv.ocr_error) ? '<button class="auto-date scan-recheck">重新识别此扫描件</button>' : ""}
         <details class="number-edit"><summary>${inv[numberKey] ? numberLabel+" "+esc(inv[numberKey]) : "补录"+numberLabel}</summary>
           <input type="text" aria-label="${numberLabel}" maxlength="32" value="${esc(inv[numberKey])}"></details>
         <div class="inv-row-bottom">
@@ -1042,6 +1043,7 @@
         inv[isAttachment(inv)?"number":"reference_number"]="";
         files[idx].invoice.category_manual = true; // 用户手动指定，重新识别时不覆盖
         inv.category_warning="";
+        if(inv.amount_manual) inv.ocr_error="";
         if (meta) files[idx].invoice.category_label = meta.label;
         // 改类型后自动按轨迹重排（发票在上、水单紧跟），除非用户已手动锁定顺序
         sortCurrent();
@@ -1049,7 +1051,13 @@
         await persistState();
         renderTrip();
       });
-      const autoDate=card.querySelector(".auto-date");
+      const scanButton=card.querySelector(".scan-recheck");
+      if(scanButton) scanButton.onclick=async()=>{
+        if(busy()) return toast("请等待当前操作完成");
+        attemptedScans.add(f.id);
+        await recoverOneScan(f);
+      };
+      const autoDate=card.querySelector(".auto-date:not(.scan-recheck)");
       if (autoDate) autoDate.onclick=async()=>{
         inv.date=inv.original_date ?? inv.issue_date ?? inv.date;
         delete inv.date_manual;
@@ -1076,6 +1084,7 @@
         inv.amount_source=inv.amount_manual?"手动确认金额":"";
         inv.amount_warning="";
         inv.amount_version=inv.amount_manual?E.AMOUNT_VERSION:0;
+        if(inv.amount_manual && inv.category_manual) inv.ocr_error="";
         sortCurrent();
         invalidateMerged();
         await persistState();
@@ -1477,19 +1486,26 @@
   }
 
   function analyzeExtractedInvoice(extracted,name,ctx) {
-    return E.analyzeInvoiceMeta(extracted.text,name,ctx,activeTrip.destination,extracted.amountBody ?? extracted.text,extracted.amountLayout || "");
+    const fresh=E.analyzeInvoiceMeta(extracted.text,name,ctx,activeTrip.destination,extracted.amountBody ?? extracted.text,extracted.amountLayout || "");
+    fresh.scan_only=Boolean(extracted.scanOnly);
+    fresh.ocr_version=(extracted.ocrUsed||extracted.ocrError)?E.OCR_VERSION:0;
+    fresh.ocr_error=extracted.ocrError||"";
+    return fresh;
   }
 
   function refreshEvidence(inv, fresh, hasReadableBody=true) {
     // Legacy manual amounts lacked a flag. Keep the previous number for audit when a verified re-read changes it.
     // Never replace a previously OCR'd image amount using PDF metadata alone on startup.
     if (hasReadableBody || fresh.amount != null) E.refreshAmountEvidence(inv,fresh);
-    else if (!inv.amount_manual && inv.amount_version!==E.AMOUNT_VERSION) {
+    else if (!inv.amount_manual && inv.amount_version!==E.AMOUNT_VERSION && !(inv.amount_version>=52 && Number.isFinite(inv.amount) && inv.amount_source && !inv.amount_warning)) {
       if (Number.isFinite(inv.amount)) inv.previous_amount=inv.amount;
       inv.amount=null;
       inv.amount_source="";
       inv.amount_warning="旧金额尚未重新核对，请点击重新识别或手动确认原件金额";
     }
+    if(fresh.scan_only!==undefined) inv.scan_only=fresh.scan_only;
+    if(fresh.ocr_version || !inv.ocr_version) inv.ocr_version=fresh.ocr_version||0;
+    if(fresh.ocr_version) inv.ocr_error=fresh.ocr_error||"";
 
     if (!inv.number_manual) {
       if (fresh.number || fresh.reference_number || fresh.number_warning || !(inv.number||inv.reference_number)) {
@@ -1531,11 +1547,67 @@
       inv.date_source=fresh.date_source;
     }
     if (fresh.travel_time) inv.time=fresh.travel_time;
+    if(!inv.date_manual && fresh.category==="hotel_folio" && fresh.checkout_date && !fresh.category_unread) {
+      inv.date=fresh.checkout_date;inv.date_source="水单离店日期";inv.time="";
+    }
   }
 
   function canUpdateCategory(inv,fresh) {
     if(inv.category_manual || !fresh.category || fresh.category==="other") return false;
     return !fresh.category_unread || fresh.category_formal || inv.category==="other";
+  }
+
+  const attemptedScans=new Set();
+  let scanRecoveryTimer=null;
+  function needsScanRecovery(f) {
+    const inv=f.invoice||{};
+    return inv.scan_only && (!inv.ocr_version || inv.ocr_version!==E.OCR_VERSION) &&
+      (!inv.category_manual && (inv.category_warning || inv.category==="other")) ||
+      inv.scan_only && inv.ocr_version!==E.OCR_VERSION &&
+      ((!inv.amount_manual && inv.amount==null) || (inv.category==="hotel_folio" && !inv.checkin_date));
+  }
+  async function recoverOneScan(f) {
+    const trip=activeTrip;
+    if(!trip||!trip.files.includes(f)) return false;
+    managing=true;
+    try {
+      const buf=await getFileBuffer(f);
+      if(!buf) {toast("原件缓存暂不可用，未修改数据");return false;}
+      const ex=await E.extractPdfTextInBrowser(buf,{onStatus:toast});
+      const fresh=analyzeExtractedInvoice(ex,f.name,f.extra_ctx||f.from_archive||"");
+      if(!ex.ocrUsed) {
+        f.invoice.ocr_version=E.OCR_VERSION;
+        f.invoice.ocr_error=ex.ocrError||"未识别到有效文字";
+        await persistState();renderTrip();
+        toast("OCR暂未成功，原件保留，可重试或手动确认");return false;
+      }
+      const inv=f.invoice;
+      refreshEvidence(inv,fresh,true);
+      if(canUpdateCategory(inv,fresh)) {
+        inv.category=fresh.category;inv.category_label=fresh.category_label;inv.category_icon=fresh.category_icon;
+      }
+      sortCurrent();invalidateMerged();await persistState();renderTrip();
+      toast(inv.amount!=null?"扫描件重新识别完成，已按轨迹排列":"已重新读取扫描件，金额仍需核对");
+      return inv.amount!=null;
+    } catch(_) {
+      toast("扫描件识别未完成，原件及已保存数据不变");
+      return false;
+    } finally {managing=false;}
+  }
+  function scheduleScanRecovery() {
+    clearTimeout(scanRecoveryTimer);
+    const next=async()=>{
+      if(!activeTrip?.files?.length||!activeTrip.files.some(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id))) return;
+      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||dialog.open) {
+        scanRecoveryTimer=setTimeout(next,4000);return;
+      }
+      const f=activeTrip.files.find(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id));
+      if(!f)return;
+      attemptedScans.add(f.id);
+      await recoverOneScan(f);
+      scanRecoveryTimer=setTimeout(next,1000);
+    };
+    scanRecoveryTimer=setTimeout(next,1500);
   }
 
   async function addPdfBuffers(entries, source = "manual") {
@@ -1873,7 +1945,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== E.ROUTE_VERSION || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
+        const needRecheck = !f.invoice || f.invoice.route_version !== E.ROUTE_VERSION || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2508,7 +2580,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== E.ROUTE_VERSION || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
+        const needRecheck = f.invoice?.route_version !== E.ROUTE_VERSION || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2566,6 +2638,7 @@
       // 本地行程、账号及删除指纹恢复成功后立即发起首次同步。
       initializing=false;
       setupAutoEmailPoller();
+      scheduleScanRecovery();
     }).catch(()=>{
       clearTimeout(window.invoiceStartupTimer);
       const n=$("startup-notice");
