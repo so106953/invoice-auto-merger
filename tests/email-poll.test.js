@@ -69,5 +69,5 @@ test("首次扫描在恢复本地数据之后启动；前台监听与 PWA 版本
  assert.match(src,/visibilitychange[\s\S]*?maybeAutoSyncEmail\(true\)/);
  const html=fs.readFileSync(require("node:path").join(__dirname,"../public/index.html"),"utf8");
  const sw=fs.readFileSync(require("node:path").join(__dirname,"../public/sw.js"),"utf8");
- assert.match(html,/value="1" selected/);assert.match(html,/app\.js\?v=54/);assert.match(sw,/invoice-webapp-v54/);
+ assert.match(html,/value="1" selected/);assert.match(html,/app\.js\?v=55/);assert.match(sw,/invoice-webapp-v55/);
 });

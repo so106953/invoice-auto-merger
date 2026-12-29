@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=54";
+        "/vendor/pdf.worker.min.js?v=55";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=54";
+            "/vendor/pdf.worker.min.js?v=55";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -1497,7 +1497,7 @@
     // Legacy manual amounts lacked a flag. Keep the previous number for audit when a verified re-read changes it.
     // Never replace a previously OCR'd image amount using PDF metadata alone on startup.
     if (hasReadableBody || fresh.amount != null) E.refreshAmountEvidence(inv,fresh);
-    else if (!inv.amount_manual && inv.amount_version!==E.AMOUNT_VERSION && !(inv.amount_version>=52 && Number.isFinite(inv.amount) && inv.amount_source && !inv.amount_warning)) {
+    else if (!inv.amount_manual && E.amountNeedsRefresh(inv) && !(inv.amount_version>=52 && Number.isFinite(inv.amount) && inv.amount_source && !inv.amount_warning)) {
       if (Number.isFinite(inv.amount)) inv.previous_amount=inv.amount;
       inv.amount=null;
       inv.amount_source="";
@@ -1645,7 +1645,7 @@
           !existing.invoice ||
           !existing.invoice.date ||
           existing.invoice.category === "other" ||
-          (!existing.invoice.amount_manual && (existing.invoice.amount == null || existing.invoice.amount_version !== E.AMOUNT_VERSION));
+          (!existing.invoice.amount_manual && (existing.invoice.amount == null || E.amountNeedsRefresh(existing.invoice)));
         if (needsFix && mergedCtx !== (existing.extra_ctx || "").trim()) {
           existing.extra_ctx = mergedCtx;
           if (!existing.from_archive && item.from_archive) existing.from_archive = item.from_archive;
@@ -1945,7 +1945,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== E.ROUTE_VERSION || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
+        const needRecheck = !f.invoice || f.invoice.route_version !== E.ROUTE_VERSION || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && E.amountNeedsRefresh(f.invoice)) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2580,7 +2580,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== E.ROUTE_VERSION || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
+        const needRecheck = f.invoice?.route_version !== E.ROUTE_VERSION || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && E.amountNeedsRefresh(f.invoice)) || (f.invoice.scan_only===undefined && f.invoice.category?.startsWith("hotel"));
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {

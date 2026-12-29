@@ -264,7 +264,12 @@
     return ret("", eventTime, "未识别日期");
   }
 
-  const AMOUNT_VERSION = 54;
+  const AMOUNT_VERSION = 55;
+  // V55 only changes road toll itinerary amounts: do not needlessly re-read V54 scans.
+  function amountNeedsRefresh(inv) {
+    return Boolean(inv && !inv.amount_manual &&
+      (inv.amount_version < (inv.category === "toll_itinerary" ? AMOUNT_VERSION : 54) || !inv.amount_version));
+  }
   const OCR_VERSION = 54;
   const ROUTE_VERSION = 53;
   const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
@@ -344,6 +349,44 @@
     const conflict=()=>result(null,"","票面存在不同的总金额，请核对原件");
     if (category!=="hotel_folio" && variants.some(v=>/(?:价税合计|小写|含税总金额|发票金额|实付金额)\s*[）)]?\s*[:=]?\s*(?:[¥￥]\s*)?[-−]|(?:价税合计|小写)\s*[）)]?\s*[:=]?\s*[-−]\s*[¥￥]?\s*\d/.test(v)))
       return result(null,"","负数或红字发票金额，请人工核对");
+    if(category==="toll_itinerary") {
+      // Jiangsu and other vehicle toll itinerary tables have a total field with the unit in parentheses.
+      // Keep it specific to itinerary documents, and do not substitute a paired invoice's amount.
+      const aggregate="累计金额|累计通行费|交易总金额|交易金额合计|通行费合计|通行费总额";
+      const unit="(?:\\s*[(（]\\s*(?:人民币)?元\\s*[)）])?";
+      const labels="(?:"+aggregate+")"+unit;
+      if(variants.some(v=>new RegExp(labels+"\\s*[:=]?\\s*[¥￥]?\\s*[-−]").test(v))) return result(null,"","负数通行费金额，请核对原件");
+      const declared=find(labels);
+      if(declared.length>1) return conflict();
+      // When layout retains a complete trip table, cross-check its last (交易金额) column.
+      // A truncated table is not a total; only sum all rows if their sequence and printed count agree.
+      const rows=lines.split(/\r?\n/);
+      const counts=unique(rows.flatMap(row=>[...row.matchAll(/(?:行程数量|交易笔数|行程笔数)\s*[:=]?\s*(\d{1,3})(?!\d)/g)].map(m=>Number(m[1]))));
+      const header=rows.findIndex(row=>/序号/.test(row)&&/入口时间/.test(row)&&/出口时间/.test(row)&&/交易金额/.test(row));
+      let sum=null;
+      if(header>=0 && counts.length===1 && counts[0]>=1 && counts[0]<=500) {
+        const values=[];
+        const seen=new Set();
+        for(const row of rows.slice(header+1)) {
+          const dates=row.match(/20\d{2}[-./年]\d{1,2}[-./月]\d{1,2}日?\s*\d{1,2}:\d{2}(?::\d{2})?/g)||[];
+          const seq=row.match(/^\s*(\d{1,3})\s+/);
+          const last=row.match(/(?:^|\s)[¥￥]?\s*((?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2})\s*$/);
+          if(dates.length!==2 || !seq || !last) continue;
+          const idx=Number(seq[1]), val=cents(last[1]);
+          if(seen.has(idx)||val===null||idx<1||idx>counts[0]) {values.length=0;break;}
+          seen.add(idx);values.push(val);
+        }
+        if(values.length===counts[0]) {
+          const total=values.reduce((a,b)=>a+b,0);
+          if(total<100000000) sum=total;
+        }
+      }
+      if(declared.length===1) {
+        if(sum!==null && sum!==declared[0]) return conflict();
+        return result(declared[0],sum!==null?"行程单累计金额＋完整交易明细核对":"行程单累计金额");
+      }
+      if(sum!==null) return result(sum,"行程单完整交易金额合计");
+    }
     const taxLayout=variants.some(v=>/价税合计|税额|税率|不含税|未税金额/.test(v));
     const formal=/^dzfp[_-]/i.test(filename)||variants.some(v=>/电子发票|增值税|发票号码|价税合计/.test(v));
     const upper=unique(variants.flatMap(v=>[...v.matchAll(/(?:价税合计\s*[（(]?\s*大写[）)]?|大写[）)]?)\s*[:=]?\s*([零壹贰叁肆伍陆柒捌玖拾佰仟万元圆角分整正]+)/g)].map(m=>chineseAmount(m[1]))));
@@ -1207,7 +1250,7 @@
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=54";
+        "/vendor/pdf.worker.min.js?v=55";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -1672,7 +1715,7 @@
     formatLocalDateYMD: formatDateYMD,
     parseTripCommand,
     analyzeInvoiceMeta,
-    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr,
+    AMOUNT_VERSION, OCR_VERSION, ROUTE_VERSION, amountNeedsRefresh, refreshAmountEvidence, amountRows, reconcileHotelRecord, ocrLayoutRows, normalizeReceiptOcr,
     readNumber,
     sortInvoicesByItinerary,
     validateInvoicesBeforeMerge,

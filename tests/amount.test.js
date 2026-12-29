@@ -76,3 +76,43 @@ test("住宿票面分类优先于邮件中其他发票线索",()=>{
  assert.equal(meta(hotel+" 价税合计：289.52",name,"本邮件另有中国石油加油费及通行费").category,"hotel_invoice");
  assert.equal(meta("结账单 入住日期：2026-12-28 离店日期：2026-12-29 房费合计：289.52","结账单.pdf","中国石油加油费").category,"hotel_folio");
 });
+
+const tollTitle="江苏省车辆通行费电子票据行程单";
+const tollFile="江苏高速通行费电子票据行程单.pdf";
+const tripHeader="序号 入口站 入口时间 出口站 出口时间 交易金额（元）";
+const tripRow=(seq,n)=>seq+" 浙江某站 2026-10-03 17:15:12 江苏某站 2026-10-03 19:12:17 "+n;
+test("高速行程单累计金额含括号单位，按坐标重建并核对交易金额，不重复报销",()=>{
+ const layout=[tollTitle,"车牌号码 苏A00000 累计金额（元） 123.45 行程数量 1","发票代码 123456789012 发票号码 12345678 购方名称 某公司",tripHeader,tripRow(1,"123.45")].join("\n");
+ const row=(str,x,y,width)=>({str,transform:[10,0,0,10,x,y],height:10,width});
+ const summary=E.amountRows([row("行程数量",450,100,40),row("1",500,100,5),row("123.45",350,100,36),row("累计金额（元）",240,100,90),row("车牌号码",20,100,60),row("苏A00000",90,100,48)]);
+ assert.match(summary,/累计金额（元） 123\.45 行程数量 1/);
+ const v=meta(tollTitle+" 发票号码 12345678 累计金额（元）123.45行程数量1",tollFile,"",layout);
+ assert.equal(v.category,"toll_itinerary");
+ assert.equal(v.amount,123.45);
+ assert.match(v.amount_source,/完整交易明细核对/);
+ assert.equal(v.amount_warning,"");
+ const main={name:"通行费.pdf",invoice:meta("高速公路通行费 开票日期：2026-10-03 价税合计：123.45","通行费.pdf")};
+ assert.equal(E.computeSummary([main,{name:tollFile,invoice:v}]).reimbursable_amount,123.45);
+});
+test("多趟累计金额需与完整交易明细一致，缺行、冲突和负数不可猜测",()=>{
+ const mk=(aggregate,rows,count=2)=>[tollTitle,aggregate+" 行程数量 "+count,tripHeader,...rows].join("\n");
+ const row=[tripRow(1,"75.25"),tripRow(2,"48.20")];
+ const both=mk("累计金额(元) 123.45",row);
+ assert.equal(meta(both,tollFile,"",both).amount,123.45);
+ const conflict=mk("累计金额（元） 123.44",row);
+ assert.equal(meta(conflict,tollFile,"",conflict).amount,null);
+ const full=mk("",row);
+ assert.equal(meta(full,tollFile,"",full).amount,123.45);
+ const partial=mk("",[row[0]]);
+ assert.equal(meta(partial,tollFile,"",partial).amount,null);
+ const minus=mk("累计金额(元) -123.45",row);
+ assert.equal(meta(minus,tollFile,"",minus).amount,null);
+ assert.equal(meta(tollTitle+" 累计金额(元)123.45",tollFile).amount,123.45);
+});
+test("V55仅重新核对旧高速行程单金额，保留V54酒店OCR已确认结果与手动金额",()=>{
+ assert.equal(E.amountNeedsRefresh({category:"hotel_folio",amount_version:54,amount:480,amount_warning:"印章遮挡"}),false);
+ assert.equal(E.amountNeedsRefresh({category:"toll_itinerary",amount_version:54,amount:null}),true);
+ assert.equal(E.amountNeedsRefresh({category:"toll_itinerary",amount_version:54,amount:100,amount_manual:true}),false);
+ assert.equal(E.amountNeedsRefresh({category:"toll_itinerary",amount_version:55,amount:123.45}),false);
+ assert.equal(E.amountNeedsRefresh({category:"hotel_folio"}),true);
+});
