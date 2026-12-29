@@ -1,0 +1,84 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const E=require("../public/engine"),W=require("../public/workspace");
+const doc=(name,text)=>({name,invoice:E.analyzeInvoiceMeta(text,name,"","绍兴")});
+const sort=rows=>W.sort(rows,null,"绍兴");
+const travel=(name,d,t,from,to)=>doc(name,"高速通行费 通行时间："+d+" "+t+" 入口站："+from+" 出口站："+to+" 价税合计：104.00");
+const bill=(name,d,amt)=>doc(name,"电子发票 住宿服务 销售方名称：绍兴某酒店有限公司 开票日期："+d+" 价税合计："+amt);
+test("两个重复往返行程，扫描旧水单按已识别入住日期归组，发票在前、水单在后",()=>{
+ const go1=travel("去程1","2026-12-21","09:37","江苏","浙江");
+ const back1=travel("返程1","2026-12-25","17:43","浙江","江苏");
+ const go2=travel("去程2","2026-12-28","08:57","江苏","浙江");
+ const h1=bill("dzfp_26000000000000000001.pdf","2026-12-25","1316.00");
+ const h2=bill("dzfp_26000000000000000002.pdf","2026-12-29","289.52");
+ const p={name:"全季绍兴上虞e游小镇酒店.pdf",invoice:{category:"hotel_invoice",checkin_date:"2026-12-21",date:"2026-12-26",date_source:"PDF元数据日期",amount:null,previous_amount:1316,amount_warning:"旧金额尚未重新核对",route_version:43}};
+ const s=doc("结账单.pdf","绍兴某酒店 结账单 入住日期：2026-12-28 离店日期：2026-12-29 房费合计：289.52");
+ const fuel=doc("油票.pdf","中国石油 开票日期：2026-12-21 价税合计：200.00");
+ assert.deepEqual(sort([fuel,h2,back1,p,s,go2,h1,go1]),[go1,h1,p,back1,go2,h2,s,fuel]);
+ assert.equal(p.invoice.category,"hotel_folio");
+ assert.match(p.invoice.category_warning,/疑似水单/);
+ assert.equal(h1.invoice.traj_date,"2026-12-21");
+ assert.equal(h1.invoice.date,"2026-12-25");
+ assert.match(p.invoice.route_review,/暂归组/);
+ assert.equal(h2.invoice.traj_date,"2026-12-28");
+ assert.equal(p.invoice.date,"2026-12-26");
+ assert.equal(go2.invoice.traj_reason,"实际出行日期 · 到达目的地");
+ assert.equal(E.computeSummary([h1,h2,p,s]).reimbursable_amount,1605.52);
+});
+test("缺少确切实际日期，票面日期和文件创建日期不能冒充轨迹；油票仍置底",()=>{
+ const go=travel("去程","2026-12-28","08:57","江苏","浙江");
+ const unknown=doc("hotel.pdf","酒店发票 开票日期：2026-12-22 房费合计：289.52");
+ const transport=doc("某高速发票.pdf","高速通行费 开票日期：2026-12-20 价税合计：104.00");
+ const fuel=doc("油票.pdf","中国石油 开票日期：2026-12-20 价税合计：100.00");
+ const got=sort([fuel,unknown,transport,go]);
+ assert.equal(got[0],go);assert.equal(got.at(-1),fuel);
+ assert.equal(unknown.invoice.traj_date,"");
+ assert.equal(unknown.invoice.date,"2026-12-22");
+ assert.equal(transport.invoice.traj_date,"");
+ assert.match(transport.invoice.route_review,/实际出行日期待核对/);
+});
+test("酒店仅按往返区间推断，标注为待确认而非捏造入住日期",()=>{
+ const go=travel("去程","2026-12-21","09:37","江苏","浙江");
+ const back=travel("返程","2026-12-25","17:43","浙江","江苏");
+ const h=bill("dzfp_26000000000000000001.pdf","2026-12-25","1316.00");
+ assert.deepEqual(sort([back,h,go]),[go,h,back]);
+ assert.equal(h.invoice.traj_date,"2026-12-21");assert.equal(h.invoice.checkin_date,"");
+ assert.match(h.invoice.route_review,/入住日期待确认/);
+});
+test("已知不同金额不强配，同窗口多张等同候选也不假造配对",()=>{
+ const go=travel("去程","2026-12-21","09:37","江苏","浙江");
+ const back=travel("返程","2026-12-25","17:43","浙江","江苏");
+ const h1=bill("dzfp_26000000000000000001.pdf","2026-12-25","1316.00");
+ const h2=bill("dzfp_26000000000000000002.pdf","2026-12-25","1316.00");
+ const p={name:"全季绍兴某店酒店.pdf",invoice:{category:"hotel_folio",checkin_date:"2026-12-21",date:"2026-12-26",date_source:"PDF元数据日期",amount:null,amount_warning:"旧金额尚未重新核对"}};
+ sort([go,back,h1,h2,p]);assert.match(p.invoice.route_review,/多张候选/);
+ p.invoice.amount=999;p.invoice.amount_manual=true;sort([go,back,h1,p]);
+ assert.match(p.invoice.route_review,/金额不同/);
+});
+test("有发票编号及手动分类的扫描件不自动改成水单",()=>{
+ const p={name:"全季绍兴某店酒店.pdf",invoice:{category:"hotel_invoice",checkin_date:"2026-12-21",number:"26000000000000000001",amount_warning:"旧金额尚未重新核对",route_version:43}};
+ sort([p]);assert.equal(p.invoice.category,"hotel_invoice");
+ delete p.invoice.number;p.invoice.category_manual=true;sort([p]);assert.equal(p.invoice.category,"hotel_invoice");
+});
+test("同日不同时刻按实际出行时间排，省份往返方向可与目的城市匹配",()=>{
+ const a=travel("上午","2026-12-28","07:30","江苏","浙江");
+ const b=travel("下午","2026-12-28","17:30","浙江","江苏");
+ const c=travel("中间","2026-12-28","12:01","浙江","浙江");
+ assert.deepEqual(sort([b,c,a]),[a,c,b]);
+ assert.match(a.invoice.traj_reason,/到达目的地/);
+ assert.match(b.invoice.traj_reason,/离开目的地/);
+});
+test("应用层空OCR不会把已识别水单重新改回酒店发票，并保留住宿日期",()=>{
+ const fs=require("node:fs"),vm=require("node:vm");
+ const src=fs.readFileSync(require("node:path").join(__dirname,"../public/app.js"),"utf8");
+ const code=src.slice(src.indexOf("  function refreshEvidence("),src.indexOf("  async function addPdfBuffers("));
+ const box={E,isAttachment:v=>["hotel_folio","toll_itinerary","taxi_itinerary"].includes(v.category)};
+ vm.createContext(box);vm.runInContext(code,box);
+ const inv={category:"hotel_folio",checkin_date:"2026-12-21",checkout_date:"2026-12-25",city:"绍兴",city_source:"水单地址",route_version:43,amount_manual:true,amount:1316};
+ const fresh=E.analyzeInvoiceMeta("D:20261226022900","全季绍兴上虞e游小镇酒店.pdf","","绍兴","","");
+ box.refreshEvidence(inv,fresh,false);
+ assert.equal(box.canUpdateCategory(inv,fresh),false);
+ assert.equal(inv.category,"hotel_folio");assert.equal(inv.checkin_date,"2026-12-21");
+ assert.equal(inv.checkout_date,"2026-12-25");assert.equal(inv.city,"绍兴");assert.equal(inv.amount,1316);
+ assert.match(src,/activeTrip.route_policy_version=E.ROUTE_VERSION/);
+ assert.match(src,/\$\("invoice-search"\)\.value="";\s*isInvoiceListCollapsed=false/);
+});

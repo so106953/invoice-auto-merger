@@ -265,6 +265,7 @@
   }
 
   const AMOUNT_VERSION = 52;
+  const ROUTE_VERSION = 53;
   const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
   const amountValue = "[:=]?\\s*[【\\[(]?\\s*[¥￥]?\\s*(" + amountNumber + ")(?![\\d.,%])";
   const amountText = value => normalizeExtracted(value).replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g, "$1");
@@ -411,9 +412,12 @@
     const isFormalInvoice = strongFormal || (!fnFolio && invoiceSignals >= 2);
 
     if (isFolio || isHotel) {
+      if(!strongFormal && /结账单|宾客账单|酒店水单|客账单|离店结算/.test(rawTextNoSpace) && /入住|离店|房号|房费/.test(rawTextNoSpace)) return "hotel_folio";
       // 有正式发票特征 → 酒店住宿发票（即便正文里出现“住宿明细/房费明细”等字样）
       if (isFormalInvoice) return "hotel_invoice";
       if (isFolio && (isHotel || own.includes("水单") || own.includes("房号") || own.includes("离店") || /结账单|宾客账单/.test(own))) return "hotel_folio";
+      if (isHotel && /入住日期|入住时间|到店日期|入店日期/.test(rawTextNoSpace) &&
+          /离店日期|离店时间|退房日期|房号|结账日期|消费明细/.test(rawTextNoSpace) && !/发票号码|价税合计|电子发票|开票日期/.test(rawTextNoSpace)) return "hotel_folio";
       if (isHotel) return "hotel_invoice";
     }
 
@@ -505,7 +509,11 @@
     text=normalizeExtracted(text);
     filename=normalizeExtracted(filename);
     extraContext=normalizeExtracted(extraContext);
+    const body=normalizeExtracted(amountBody ?? text);
     const category = classifyInvoiceText(text, filename, extraContext);
+    const bodyReadable=body.replace(/\s/g,"").length>=12;
+    const categoryFormal=/^dzfp[_-]/i.test(filename)||/发票号码|发票代码|价税合计|电子发票|增值税(?:普通|专用)发票|开票日期/.test(body.replace(/\s/g,""));
+    const categoryWarning=category==="hotel_invoice" && !categoryFormal?(bodyReadable?"未找到正式发票特征，请确认是酒店发票还是水单":"住宿扫描件未读出正文，请确认是酒店发票还是水单"):"";
     const dt = extractDateAndTime(text, filename, extraContext, category);
     const evidence = routeEvidence(text, filename, category, destination);
     const fields=invoiceFields(text,filename,category);
@@ -543,6 +551,7 @@
       category,
       category_label: meta.label,
       category_icon: meta.icon,
+      category_formal:categoryFormal, category_unread:!bodyReadable, category_warning:categoryWarning,
       ...evidence,
       ...fields,
       date: evidence.issue_date || evidence.travel_date || dt.date,
@@ -672,12 +681,73 @@
     const location=hotel?lodging(compact,category==="hotel_folio"):
       {city:specified || cityNames.find(k=>!origin && !arrival && file.includes(k)) || ""};
     if (category==="hotel_folio" && !location.city) {
-      location.folio_hint=cities.find(c=>file===c+"水单" || file===c+"酒店水单") || "";
+      location.folio_hint=hotelFilenameCity(file);
     }
     const order = compact.match(/(?:订单号码|订单编号|订单号|行程编号|预订号|预定号|确认号):?([A-Za-z0-9-]{5,40})(?![A-Za-z0-9-])/)?.[1] || "";
-    return { route_version:hotel?43:38, issue_date:issue.date || "", travel_date:travel.date || "",
+    return { route_version:ROUTE_VERSION, issue_date:issue.date || "", travel_date:travel.date || "",
       travel_time:travel.time || (separateTime ? pad2(+separateTime[1])+":"+separateTime[2] : ""),
       travel_end:events.at(-1)?.date || "", origin:hotel?"":origin, arrival:hotel?"":arrival, ...location, order_ref:order };
+  }
+
+  function hotelFilenameCity(filename) {
+    const name=String(filename||"").replace(/\.(pdf|jpg|jpeg|png)$/i,"");
+    if (/^dzfp[_-]/i.test(name)) return "";
+    const direct=cities.find(c=>name===c+"水单" || name===c+"酒店水单");
+    if(direct) return direct;
+    const m=name.match(/^(?:全季|汉庭|亚朵|如家|桔子|维也纳|锦江之星|丽枫|希尔顿|万豪|喜来登|香格里拉|格林豪泰)(?:酒店)?[（(· -]?(.{2,40}?)(?:酒店|宾馆|客栈|门店|店[）)])(?:.*)?$/);
+    return locationOf(m?.[1]) || "";
+  }
+
+  // 对历史扫描件仅使用已经读取到的入住日期及现有票面证据，而非 PDF 创建日。
+  // 有明确发票号、正式发票文件名或用户手动分类时绝不改成水单。
+  function reconcileHotelRecord(record) {
+    const v=record.invoice;
+    if(!v || !v.category?.startsWith("hotel")) return;
+    const name=record.name||"";
+    const formal=v.number || v.file_number || /^dzfp[_-]/i.test(name) || v.issue_date || v.category_formal;
+    if(v.category==="hotel_invoice" && !v.category_manual && !formal && v.checkin_date &&
+       (v.checkout_date || hotelFilenameCity(name)) && (v.category_unread || v.amount_warning?.includes("旧金额") || v.route_version!==ROUTE_VERSION)) {
+      v.category="hotel_folio";v.category_label=CATEGORY_META.hotel_folio.label;v.category_icon=CATEGORY_META.hotel_folio.icon;
+      v.category_warning="扫描住宿单据疑似水单（已有入住日期），请核对原件类型";
+    }
+    if(v.category==="hotel_folio" && !v.city && !v.folio_hint) v.folio_hint=hotelFilenameCity(name);
+  }
+
+  function legOf(v,destination) {
+    const target=locationOf(destination);
+    const from=locationOf(v.origin),to=locationOf(v.arrival);
+    const fromMatch=compareLocations(target,from),toMatch=compareLocations(target,to);
+    if(toMatch===true && fromMatch===false) return "out";
+    if(fromMatch===true && toMatch===false) return "back";
+    return "";
+  }
+
+  // 从已知交通实际发生日期构建目的地停留区间。只推断分组日期，不改写入住日、开票日。
+  function stayWindows(files,destination) {
+    const rows=files.filter(f=>["toll","toll_itinerary","train","taxi","taxi_itinerary"].includes(f.invoice?.category))
+      .map(f=>({v:f.invoice,date:f.invoice.date_manual?f.invoice.date:f.invoice.travel_date}))
+      .filter(x=>x.date && legOf(x.v,destination))
+      .map(x=>({date:x.date,time:x.v.travel_time||"",leg:legOf(x.v,destination)}))
+      .sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    const windows=[];let current=null;
+    for(const r of rows) {
+      if(r.leg==="out") {
+        if(!current) current={start:r.date,end:""};
+      } else if(current && r.date>=current.start) {
+        current.end=r.date;windows.push(current);current=null;
+      }
+    }
+    if(current) windows.push(current);
+    return windows;
+  }
+  function windowFor(v,windows,destination,folio=false) {
+    const where=folio?(v.city_source==="销方线索"?v.folio_hint:v.city||v.folio_hint):v.city||v.folio_hint;
+    if(!where || compareLocations(locationOf(destination),locationOf(where))!==true) return null;
+    const date=folio?(v.checkin_date || (v.date_manual?v.date:"")):
+      (v.date_manual?v.date:v.checkin_date||v.issue_date||((v.category_formal||v.number||v.file_number) && !v.category_unread && /正文日期|出行\/开票日期/.test(v.date_source||"")?v.date:""));
+    if(!date) return null;
+    const hits=windows.filter(w=>date>=w.start && (w.end?date<=w.end:dayDiff(date,w.start)<=7));
+    return hits.length===1?hits[0]:null;
   }
 
   function dayDiff(a,b) {
@@ -685,7 +755,7 @@
   }
 
   // 同号订单优先。城市冲突、同分或证据不足时保留独立票据，供用户核对。
-  function pairDocuments(primaries, attachments, hotel=false) {
+  function pairDocuments(primaries, attachments, hotel=false, windows=[], destination="") {
     const map = new Map(primaries.map(p=>[p,[]])), loose=[];
     for (const child of attachments) {
       const b=child.invoice;
@@ -712,9 +782,12 @@
           conflicts.add("城市不同"); continue;
         }
         if (!strong && b.folio_hint && placeA && !sameCity) continue;
-        if ((a.amount_warning && !a.amount_manual && /不同|税额|押金|负数|旧金额/.test(a.amount_warning)) || (b.amount_warning && !b.amount_manual && /不同|税额|押金|负数|旧金额/.test(b.amount_warning))) {
-          if (!strong) { conflicts.add("总金额待核对"); continue; }
-        }
+        const wa=hotel&&windowFor(a,windows,destination), wb=hotel&&windowFor(b,windows,destination,true);
+        const sameWindow=wa && wb && wa===wb;
+        // 只有实际入住日期和明确往返窗口同时吻合，才允许在金额尚未读取时暂按轨迹归组。
+        const routeSupport=hotel && b.checkin_date && sameWindow && (sameCity || (a.city && (b.city||b.folio_hint) && compareLocations(a.city,b.city||b.folio_hint)===true));
+        const disputedAmount=(a.amount_warning && !a.amount_manual && /不同|税额|押金|负数|旧金额/.test(a.amount_warning)) || (b.amount_warning && !b.amount_manual && /不同|税额|押金|负数|旧金额/.test(b.amount_warning));
+        if(disputedAmount && !strong && !routeSupport) { conflicts.add("总金额待核对"); continue; }
         const archive=parent.from_archive && parent.from_archive===child.from_archive;
         const amount=a.amount>0 && b.amount>0 && Math.abs(a.amount-b.amount)<0.01;
         const name=hotel && a.hotel_name && a.hotel_name===b.hotel_name;
@@ -738,19 +811,20 @@
           [sameAddress,"地址"],[name,"酒店名称"],[amount,"金额"],[sameStay,"入住日"],[sameEvent,"出行日"],
           [distance===0 && !sameEvent && !sameStay,hotel && b.checkout_date?"开票日与离店日":"日期"],
           [distance>0 && distance<=7 && amount && (primaries.length===1 && attachments.length===1 || sameCity),"日期相近（"+distance+"天）"],
-          [sameCity&&b.folio_hint,"水单文件名城市"],[sameCity&&!b.folio_hint,"城市"],[sellerCity,"销方与住宿城市"],[archive,"同一压缩包"]];
+          [sameCity&&b.folio_hint,"水单文件名城市"],[sameCity&&!b.folio_hint,"城市"],[sellerCity,"销方与住宿城市"],[archive,"同一压缩包"],[routeSupport,"实际入住与往返区间"]];
         const reasons=facts.filter(([ok])=>ok).map(([,label])=>label);
-        if (!strong && !(reasons.length>=2 && (amount||sameStay||sameEvent||sameAddress||name||sameTax||distance===0))) continue;
+        if (!strong && !routeSupport && !(reasons.length>=2 && (amount||sameStay||sameEvent||sameAddress||name||sameTax||distance===0))) continue;
         const score=(sameNumber?1000:0)+(sameOrder?500:0)+(sameCode?250:0)+(sameTax?80:0)+
           (sameAddress?70:0)+(archive?20:0)+(name?60:0)+(amount?50:0)+(sellerCity?16:0)+
-          (sameCity?24:0)+(sameStay||sameEvent?40:0)+(distance===0?15:0);
-        candidates.push({parent,score,reasons});
+          (sameCity?24:0)+(sameStay||sameEvent?40:0)+(distance===0?15:0)+(routeSupport?45:0);
+        candidates.push({parent,score,reasons,provisional:!!(routeSupport && !strong && (!amount||disputedAmount||b.category_warning))});
       }
       candidates.sort((a,b)=>b.score-a.score);
       if (candidates.length && candidates[0].score!==candidates[1]?.score) {
         const winner=candidates[0];
         map.get(winner.parent).push(child);
         b.pair_reason=winner.reasons.join("、");
+        if(winner.provisional) b.route_review="按入住与实际往返区间暂归组，金额或水单类型仍需核对";
         winner.parent.invoice.pair_reason=[winner.parent.invoice.pair_reason,b.pair_reason].filter(Boolean).join(" / ");
       } else {
         b.pair_problem=candidates.length?"多张候选票依据相同":[...conflicts].join("、")||"匹配依据不足";
@@ -764,6 +838,7 @@
       const keep=exact.length===1?exact:[];
       for(const c of children) if(!keep.includes(c)) {
         delete c.invoice.pair_reason;
+        delete c.invoice.route_review;
         c.invoice.pair_problem="同一主票有多份候选水单";
         loose.push(c);
       }
@@ -778,6 +853,7 @@
     for (const item of files) {
       const v=item.invoice ||= {category:"other",date:"",time:"",amount:null};
       for (const key of ["traj_date","traj_time","traj_reason","traj_place","route_review","paired_date","pair_reason","pair_problem"]) delete v[key];
+      reconcileHotelRecord(item);
       const cat=v.category || "other";
       if (cat.startsWith("hotel") && v.route_version===38) {
         v.city=v.origin=v.arrival="";
@@ -791,9 +867,10 @@
     }
     const dest=String(destination || "").trim().replace(/市$/,"");
     const items=k=>groups.get(k)||[];
+    const windows=stayWindows(files,dest);
     const paired=new Map(), used=new Set();
     for (const [main,aux] of [["hotel_invoice","hotel_folio"],["taxi","taxi_itinerary"],["toll","toll_itinerary"]]) {
-      const {map,loose}=pairDocuments(items(main),items(aux),main==="hotel_invoice");
+      const {map,loose}=pairDocuments(items(main),items(aux),main==="hotel_invoice",windows,dest);
       for (const [parent,children] of map) {
         for (const c of children) used.add(c);
         paired.set(parent,children);
@@ -818,33 +895,40 @@
         (actual(b.invoice)||"9999")+(b.invoice.travel_time||"99")) || naturalCompare(a.name,b.name));
       const child=children[0]?.invoice;
       const ci=v.checkin_date || (child?.date_manual ? child.date : child?.checkin_date);
+      const inferredWindow=hotel && !ci && !v.date_manual && windowFor(v,windows,dest,v.category==="hotel_folio");
       const event=child && (child.date_manual || child.travel_date || (!v.travel_date && child.date && !child.issue_date && child.date_source!=="PDF元数据日期")) ? child : v;
       let date=v.date, time="", reason=v.issue_date===v.date && v.date?"开票日期":v.date_source||"票据日期";
       if (v.date_manual) reason="手动日期";
       else if (fuel) { date=v.issue_date||v.date; reason="油票置底"; }
       else if (hotel && ci) { date=ci; reason=v.checkin_date?"入住日期":child?.date_manual?"水单手动日期":"水单入住日期"; }
+      else if (hotel && inferredWindow) { date=inferredWindow.start;reason="按实际往返区间推断"; }
+      else if (hotel) { date="";reason="入住日期待核对"; }
       else if (!hotel) {
         date=actual(event);
-        time=event.travel_time || (!event.issue_date && event.date_source!=="PDF元数据日期" ? event.time : "") || "";
-        if (event!==v) reason="行程单出行日期";
+        time=event.travel_time || "";
+        if (event!==v && (event.date_manual||event.travel_date)) reason="行程单出行日期";
         else if (v.travel_date) reason="实际出行日期";
+        else if (["toll","toll_itinerary","train","taxi","taxi_itinerary"].includes(v.category)) {
+          date="";time="";reason="实际出行日期待核对";
+        } else if (/元数据|文件名|邮件|压缩包/.test(event.date_source||"")) {date="";time="";reason="实际日期待核对";}
       }
       const origin=event.origin||v.origin, arrival=event.arrival||v.arrival;
       const trusted=x=>x?.city_source==="销方线索"?"":x?.city;
       const city=hotel?trusted(child)||trusted(v):v.city||child?.city;
       const seller=hotel && !city && v.city_source==="销方线索" && v.city;
       const inferred=seller && sellerMatches(seller,ci,child?.checkout_date||v.checkout_date||v.issue_date);
-      const place=hotel?(city || (inferred?seller+"（据销方推断）":"")):origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
-      const going=dest && arrival?.startsWith(dest) && (origin || v.category==="train") && !origin?.startsWith(dest);
-      const returning=dest && origin?.startsWith(dest) && arrival && !arrival.startsWith(dest);
+      const place=hotel?(city || (inferred?seller+"（据销方推断）":(v.folio_hint||child?.folio_hint)?(v.folio_hint||child.folio_hint)+"（据文件名推断）":"")):origin && origin===arrival ? origin : [origin,arrival].filter(Boolean).join(" → ") || city || "";
+      const direction=legOf({origin,arrival},dest);
+      const going=direction==="out",returning=direction==="back";
       const leg=going?"到达目的地":returning?"离开目的地":"";
       if (hotel && !city && !inferred && !v.route_review) v.route_review=v.city_source==="销方线索"?"住宿城市待确认（销方所在地："+v.city+"）":"住宿城市待确认";
       else if (hotel && city && dest) {
         const match=compareLocations(locationOf(dest),city);
-        if (match===false) v.route_review="住宿城市（"+city+"）与目的地（"+dest+"）不同，请核对";
-        else if (match===null) v.route_review="住宿城市与目的地的对应关系待确认";
+        if (match===false) v.route_review=[v.route_review,"住宿城市（"+city+"）与目的地（"+dest+"）不同，请核对"].filter(Boolean).join("；");
+        else if (match===null) v.route_review=[v.route_review,"住宿城市与目的地的对应关系待确认"].filter(Boolean).join("；");
       }
-      if (!date) v.route_review="日期待补";
+      if (!date && !fuel) v.route_review=[v.route_review,reason].filter(Boolean).join("；");
+      else if (inferredWindow) v.route_review=[v.route_review,"仅按往返区间推断，入住日期待确认"].filter(Boolean).join("；");
       else if (reason==="PDF元数据日期") v.route_review="仅找到文件创建日期，请核对";
       const members=[primary,...children];
       for (const f of members) {
@@ -868,6 +952,7 @@
       const cat = inv.category || "other";
       const isAux = auxCats.has(cat);
       if (isAux) auxCount += 1;
+      if (inv.category_warning && !inv.category_manual) issues.push("第 "+(i+1)+" 张："+inv.category_warning);
       if (inv.amount_warning && !inv.amount_manual) issues.push("第 "+(i+1)+" 张："+inv.amount_warning);
       if (inv.number_warning && !inv.number_manual) issues.push("第 "+(i+1)+" 张："+inv.number_warning);
       if (inv.route_review) issues.push(`第 ${i+1} 张「${f.name}」${inv.route_review}`);
@@ -1039,7 +1124,7 @@
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0 };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=52";
+        "/vendor/pdf.worker.min.js?v=53";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -1501,7 +1586,7 @@
     formatLocalDateYMD: formatDateYMD,
     parseTripCommand,
     analyzeInvoiceMeta,
-    AMOUNT_VERSION, refreshAmountEvidence, amountRows,
+    AMOUNT_VERSION, ROUTE_VERSION, refreshAmountEvidence, amountRows, reconcileHotelRecord,
     readNumber,
     sortInvoicesByItinerary,
     validateInvoicesBeforeMerge,

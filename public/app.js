@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=52";
+        "/vendor/pdf.worker.min.js?v=53";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=52";
+            "/vendor/pdf.worker.min.js?v=53";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -437,7 +437,7 @@
       undo = null;
       invalidateMerged();
       $("invoice-search").value = "";
-      isInvoiceListCollapsed = true;
+      isInvoiceListCollapsed = false;
       renderTrip();
       window.scrollTo(0,0);
       if (!activeTrip) $("cmd-input").focus();
@@ -479,7 +479,7 @@
       ["城市来源",inv.city_source],["入住日期",inv.checkin_date],["离店日期",inv.checkout_date],
       ["订单号",inv.order_ref],["确认码",inv.confirmation],["配对依据",inv.pair_reason],["金额来源",inv.amount_source],["修正前金额",Number.isFinite(inv.previous_amount)?"¥"+inv.previous_amount.toFixed(2):""]
     ].filter(([,value])=>value);
-    const warning=(inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"")+
+    const warning=(inv.category_warning && !inv.category_manual?'<div class="date-note">'+esc(inv.category_warning)+'</div>':"")+(inv.number_warning && !inv.number_manual?'<div class="date-note">'+esc(inv.number_warning)+'</div>':"")+
       (inv.amount_warning && !inv.amount_manual?'<div class="date-note">'+esc(inv.amount_warning)+'</div>':"");
     if(!rows.length) return warning;
     return warning+'<details class="evidence"><summary>识别详情与配对依据</summary><dl>'+
@@ -493,7 +493,7 @@
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
     $("order-preview").innerHTML = preview.map(f=>
-      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
+      `<li>${esc(f.name)}${draft.mode==="route"?routeCaption(f.invoice)+(f.invoice.pair_reason?'<small>配对依据 · '+esc(f.invoice.pair_reason)+'</small>':""):""}<small>${esc(f.invoice.issue_date ? "开票 "+f.invoice.issue_date : f.invoice.date || "日期待补")} · ${esc(E.CATEGORY_META[f.invoice.category]?.label || "其他")} · ${f.invoice.amount==null?"待补金额":"¥"+f.invoice.amount.toFixed(2)}</small>${f.invoice.category_warning && !f.invoice.category_manual ? `<small class="date-note">${esc(f.invoice.category_warning)}</small>` : ""}${f.invoice.amount_warning && !f.invoice.amount_manual ? `<small class="date-note">${esc(f.invoice.amount_warning)}</small>` : ""}${draft.mode==="route" && f.invoice.route_review ? `<small class="date-note">${esc(f.invoice.route_review)}</small>` : ""}</li>`
     ).join("") || "导入发票后可在这里预览。";
   }
 
@@ -543,7 +543,7 @@
     $("remove-rule").hidden=!templates.some(r=>r.id===draft.id);
     $("copy-rule").hidden=custom && !draft.id;
     $("rule-tip").textContent=draft.mode==="route"
-      ? "优先按实际出行、入住时间和往返方向排列，缺少行程信息时参考票面日期。附单紧跟主票，油票置底。"
+      ? "严格按实际出行、入住日期和往返方向排列；开票日不冒充出行日，无法确认归入待核对区。附单紧跟主票，油票置底。"
       : custom ? "拖动左侧手柄或点箭头调整类别。保存后可复用，应用仅影响当前行程。" : "按模板排列全部票据。可复制模板后调整顺序。";
     $("rule-name").setCustomValidity("");
     $("learn-rule").hidden=custom || !activeTrip.files.length;
@@ -727,7 +727,7 @@
     });
   });
 
-  let isInvoiceListCollapsed = true;
+  let isInvoiceListCollapsed = false;
   let categoryOrigin = null;
 
 
@@ -738,7 +738,7 @@
   }
 
   function tripDates(inv) {
-    const dates=[inv.traj_date || inv.date];
+    const dates=[inv.route_version===E.ROUTE_VERSION?inv.traj_date:inv.traj_date||inv.date];
     if (!inv.date_manual) dates.push(inv.checkout_date,inv.travel_end);
     return dates.filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d));
   }
@@ -891,7 +891,7 @@
 
     const files = activeTrip.files || [];
     const route = !activeTrip.rule && !activeTrip.manual_order_locked;
-    const review=files.filter(f=>f.invoice?.route_review);
+    const review=files.filter(f=>f.invoice?.route_review || (f.invoice?.category_warning && !f.invoice?.category_manual));
     $("route-overview").hidden=!route || !files.length;
     $("route-overview").textContent=review.length
       ? `查看行程轨迹 · ${review.length} 张待核对 ›`
@@ -958,7 +958,7 @@
     files.forEach((f, idx) => {
       if (!matches[idx]) return;
       const inv = f.invoice || { category: "other", date: "", time: "", amount: null };
-      const gKey = route && inv.category === "fuel" ? "__FUEL__" : (route && inv.traj_date) || inv.date || "__NODATE__";
+      const gKey = route ? (inv.category==="fuel"?"__FUEL__":inv.traj_date||"__NODATE__") : inv.date||"__NODATE__";
       if (gKey !== lastGroup) {
         lastGroup = gKey;
         const d = document.createElement("div");
@@ -967,7 +967,7 @@
           gKey === "__FUEL__"
             ? "油票汇总（统一置底，按开票日期排列）"
             : gKey === "__NODATE__"
-            ? "未识别日期（可手动补填日期后点「轨迹排序」）"
+            ? "轨迹日期待核对（不按开票日或文件日期猜测）"
             : gKey;
         listEl.appendChild(d);
       }
@@ -988,13 +988,14 @@
         <div class="inv-row-top">
           <span class="drag-handle" title="长按或拖动此手柄自由调序">⋮⋮</span>
           <span class="idx-dot">${idx + 1}</span>
-          <span class="date-pill">${esc(inv.date || "未识别")}${inv.time ? " " + esc(inv.time) : ""}</span>
+          <span class="date-pill">${esc(route ? inv.traj_date || "轨迹待核对" : inv.date || "未识别")}${route ? (inv.traj_time?" "+esc(inv.traj_time):"") : (inv.time?" "+esc(inv.time):"")}</span>
           <select class="cat-select">${opts}</select>
           ${amtHtml}
           ${archTag}
         </div>
         <div class="inv-name">${esc(f.name)}</div>
         ${route?routeCaption(inv):""}
+        ${route && inv.date && inv.date!==inv.traj_date ? `<small class="date-note">票面日期：${esc(inv.date)}${/元数据/.test(inv.date_source||"")?"（文件创建日，仅供核对）":""}</small>`:""}
         ${route && inv.route_review ? `<div class="date-note">${esc(inv.route_review)}</div>` : ""}
         ${route && inv.date_manual ? '<button class="auto-date">恢复自动日期</button>' : ""}
         ${!route && !inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
@@ -1040,6 +1041,7 @@
         inv[isAttachment(inv)?"reference_number":"number"]=before;
         inv[isAttachment(inv)?"number":"reference_number"]="";
         files[idx].invoice.category_manual = true; // 用户手动指定，重新识别时不覆盖
+        inv.category_warning="";
         if (meta) files[idx].invoice.category_label = meta.label;
         // 改类型后自动按轨迹重排（发票在上、水单紧跟），除非用户已手动锁定顺序
         sortCurrent();
@@ -1440,6 +1442,7 @@
         end_date: parsed.end_date,
         status: todayStr >= parsed.start_date ? "active" : "scheduled",
         manual_order_locked: false,
+        route_policy_version:E.ROUTE_VERSION,
         files: [],
       };
       invalidateMerged();
@@ -1501,10 +1504,21 @@
     for(const key of ["buyer_name","seller_name","buyer_tax","seller_tax","buyer_address","seller_address","hotel_address","hotel_name","file_number","confirmation","fields_version"]) {
       if(fresh[key]) inv[key]=fresh[key];
     }
+    // OCR 空白不能覆盖以前成功提取的入住日、城市或水单类型。
+    if (!inv.category_manual) {
+      inv.category_unread=fresh.category_unread;
+      if(hasReadableBody || fresh.category_formal) {
+        inv.category_formal=Boolean(fresh.category_formal || inv.category_formal);
+        inv.category_warning=fresh.category_warning||"";
+      } else if(fresh.category_warning && !inv.category_warning && !inv.category_formal) inv.category_warning=fresh.category_warning;
+    }
     if (inv.category?.startsWith("hotel") || fresh.category?.startsWith("hotel")) {
-      inv.city=inv.origin=inv.arrival="";
-      inv.city_source=fresh.city_source||"";
-      inv.folio_hint=fresh.folio_hint||"";
+      if(fresh.city) {
+        inv.city=fresh.city;
+        inv.city_source=fresh.city_source||"";
+      } else if(inv.route_version===38) inv.city="";
+      inv.origin=inv.arrival="";
+      if(fresh.folio_hint) inv.folio_hint=fresh.folio_hint;
       delete inv.route_review;
       delete inv.traj_place;
     }
@@ -1517,6 +1531,11 @@
       inv.date_source=fresh.date_source;
     }
     if (fresh.travel_time) inv.time=fresh.travel_time;
+  }
+
+  function canUpdateCategory(inv,fresh) {
+    if(inv.category_manual || !fresh.category || fresh.category==="other") return false;
+    return !fresh.category_unread || fresh.category_formal || inv.category==="other";
   }
 
   async function addPdfBuffers(entries, source = "manual") {
@@ -1854,7 +1873,7 @@
       rememberOrder();
       toast("正在重新识别未标注发票并按轨迹排序...");
       for (const f of activeTrip.files) {
-        const needRecheck = !f.invoice || f.invoice.route_version !== (f.invoice.category?.startsWith("hotel")?43:38) || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
+        const needRecheck = !f.invoice || f.invoice.route_version !== E.ROUTE_VERSION || !f.invoice.category_manual || !f.invoice.date || f.invoice.amount == null || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -1864,14 +1883,14 @@
               if (f.invoice) refreshEvidence(f.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
               if (!f.invoice) f.invoice = fresh;
               else {
-                if (!f.invoice.category_manual && fresh.category && fresh.category !== "other") {
+                if (canUpdateCategory(f.invoice,fresh)) {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
                   if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
                   if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
-                  if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
+                  if (!f.invoice.date_manual && !fresh.category_unread && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date && !/元数据|文件名|邮件/.test(fresh.date_source||"")) {
                     f.invoice.date = fresh.date;
                   }
                 }
@@ -1886,6 +1905,9 @@
       activeTrip.rule=null;
       activeTrip.files = E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
       activeTrip.manual_order_locked = false;
+      activeTrip.route_policy_version=E.ROUTE_VERSION;
+      $("invoice-search").value="";
+      isInvoiceListCollapsed=false;
       invalidateMerged();
       await persistState();
       renderTrip();
@@ -2471,7 +2493,14 @@
     $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? DEFAULT_POLL_MIN);
     renderEmailAccounts();
     updateNotifyStatusUI();
-    if (activeTrip?.files?.length) E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
+    const routeMigration=activeTrip && activeTrip.route_policy_version!==E.ROUTE_VERSION;
+    if(routeMigration) {
+      activeTrip.rule=null; activeTrip.manual_order_locked=false;
+      activeTrip.route_policy_version=E.ROUTE_VERSION;
+      isInvoiceListCollapsed=false;
+    }
+    if (activeTrip?.files?.length) sortCurrent();
+    if(routeMigration) await persistState();
     renderTrip();
     renderArchive();
 
@@ -2479,7 +2508,7 @@
     if (window.pdfjsLib && activeTrip?.files?.length) {
       let autoFixed = 0;
       for (const f of activeTrip.files) {
-        const needRecheck = f.invoice?.route_version !== (f.invoice?.category?.startsWith("hotel")?43:38) || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
+        const needRecheck = f.invoice?.route_version !== E.ROUTE_VERSION || f.invoice.fields_version !== 44 || (!f.invoice.amount_manual && f.invoice.amount_version !== E.AMOUNT_VERSION);
         if (needRecheck) {
           const buf = await getFileBuffer(f);
           if (buf) {
@@ -2493,14 +2522,14 @@
               }
               if (!f.invoice) { f.invoice = fresh; autoFixed += 1; }
               else {
-                if (!f.invoice.category_manual && fresh.category && fresh.category !== "other" && fresh.category !== f.invoice.category) {
+                if (canUpdateCategory(f.invoice,fresh) && fresh.category !== f.invoice.category) {
                   f.invoice.category = fresh.category;
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
                   if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
                   if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
-                  if (!f.invoice.date_manual && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date) {
+                  if (!f.invoice.date_manual && !fresh.category_unread && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date && !/元数据|文件名|邮件/.test(fresh.date_source||"")) {
                     f.invoice.date = fresh.date;
                   }
                   autoFixed += 1;

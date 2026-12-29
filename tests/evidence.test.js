@@ -25,7 +25,9 @@ test("同日同额优先关联发票号码，附件不重复计票",()=>{
   assert.equal(c.invoice.number,"");
   assert.equal(c.invoice.reference_number,second);
   assert.equal(b.invoice.traj_date,"2026-10-02");
-  assert.equal(a.invoice.traj_date,"2026-10-05");
+  assert.equal(a.invoice.traj_date,"");
+  assert.equal(a.invoice.date,"2026-10-05");
+  assert.match(a.invoice.route_review,/入住日期待核对/);
   assert.match(b.invoice.pair_reason,/发票号/);
   assert.equal(E.computeSummary([a,b,c]).reimbursable_amount,760);
   sort([a,c]); assert.match(c.invoice.route_review,/关联票号/);
