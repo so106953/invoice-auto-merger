@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=50";
+        "/vendor/pdf.worker.min.js?v=51";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -26,13 +26,16 @@
     }
   });
 
-  // 每次从后台切回前台时：1. 检查 Web App 新版本；2. 若到达自动扫邮间隔则立即补刷一次
+  // 每次从后台切回前台时：1. 检查 Web App 新版本；2. 立即补刷（短时间内已扫描或正在扫描则不重复）
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       if (swRegistration) swRegistration.update().catch(() => {});
-      maybeAutoSyncEmail();
+      maybeAutoSyncEmail(true);
     }
   });
+  // Safari/PWA 恢复了历史页面或网络后也补刷。
+  window.addEventListener("pageshow", (e) => { if (e.persisted) maybeAutoSyncEmail(true); });
+  window.addEventListener("online", () => maybeAutoSyncEmail(true));
 
   const CAT_OPTS = Object.entries(E.CATEGORY_META).map(([k, v]) => ({
     value: k,
@@ -44,6 +47,9 @@
   let cachedEmailCfg = null;
   let autoPollTimer = null;
   let lastAutoSyncTs = 0;
+  let forceAutoSyncPending = false;
+  const DEFAULT_POLL_MIN = 1;
+  const POLL_POLICY_VERSION = 1;
   let isSyncingEmail = false;
   let previewDownloadPayload = null;
   let currentPreviewBlobUrl = null;
@@ -311,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=50";
+            "/vendor/pdf.worker.min.js?v=51";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -874,7 +880,7 @@
     if (rangeEl) rangeEl.textContent = rangeInfo.label;
 
     const enabledEmails = getEnabledEmailAccounts();
-    const pollMin = cachedEmailCfg ? Number(cachedEmailCfg.poll_min ?? 5) : 5;
+    const pollMin = Number(cachedEmailCfg?.poll_min ?? DEFAULT_POLL_MIN);
     const pollTip = enabledEmails.length > 0 && pollMin > 0
       ? ` · 自动扫邮(${enabledEmails.length}个邮箱)：每${pollMin}分钟`
       : "";
@@ -1979,7 +1985,11 @@
   let editingEmailId = null;
 
   function normalizeEmailCfg(raw) {
-    if (!raw) return { accounts: [], poll_min: 5 };
+    const stored = Number(raw?.poll_min ?? DEFAULT_POLL_MIN);
+    // V51 一次性将旧版启用中的自动频率改为1分钟；保留明确关闭自动刷新。
+    const poll_min = raw?.poll_policy_version === POLL_POLICY_VERSION && [0,1,3,5,10,30].includes(stored)
+      ? stored : stored === 0 ? 0 : DEFAULT_POLL_MIN;
+    if (!raw) return { accounts: [], poll_min, poll_policy_version: POLL_POLICY_VERSION };
     if (Array.isArray(raw.accounts)) {
       return {
         accounts: raw.accounts.map((a, i) => ({
@@ -1990,7 +2000,8 @@
           only_kw: a.only_kw !== false,
           enabled: a.enabled !== false,
         })),
-        poll_min: Number(raw.poll_min ?? 5),
+        poll_min,
+        poll_policy_version: POLL_POLICY_VERSION,
       };
     }
     // 兼容旧版单邮箱存储，自动平滑迁移为多邮箱数组第 1 项
@@ -2005,7 +2016,7 @@
         enabled: true,
       });
     }
-    return { accounts: accs, poll_min: Number(raw.poll_min ?? 5) };
+    return { accounts: accs, poll_min, poll_policy_version: POLL_POLICY_VERSION };
   }
 
   function getEnabledEmailAccounts() {
@@ -2124,7 +2135,7 @@
     $("btn-toggle-pass").textContent = inp.type === "password" ? "显示" : "隐藏";
   });
   $("em-poll-min").addEventListener("change", async (e) => {
-    if (!cachedEmailCfg) cachedEmailCfg = { accounts: [], poll_min: 5 };
+    if (!cachedEmailCfg) cachedEmailCfg = normalizeEmailCfg(null);
     cachedEmailCfg.poll_min = parseInt(e.target.value, 10) || 0;
     await W.saveEmail(cachedEmailCfg);
     setupAutoEmailPoller();
@@ -2148,6 +2159,7 @@
     }
     isSyncingEmail = true;
     lastAutoSyncTs = Date.now();
+    forceAutoSyncPending = false;
     const syncBtn = $("btn-sync-email");
     const origBtnText = syncBtn ? syncBtn.innerHTML : "";
     if (!silent && syncBtn) {
@@ -2296,22 +2308,28 @@
   }
 
   function setupAutoEmailPoller() {
-    if (autoPollTimer) clearInterval(autoPollTimer);
-    const pollMin = cachedEmailCfg ? Number(cachedEmailCfg.poll_min ?? 5) : 5;
-    if (!pollMin || pollMin <= 0) return;
-    autoPollTimer = setInterval(() => {
-      maybeAutoSyncEmail();
-    }, pollMin * 60 * 1000);
+    if (autoPollTimer !== null) clearInterval(autoPollTimer);
+    autoPollTimer = null;
+    const pollMin = Number(cachedEmailCfg?.poll_min ?? DEFAULT_POLL_MIN);
+    if (!pollMin || pollMin <= 0) { forceAutoSyncPending = false; return; }
+    // 轻量检查不发送网络请求；到达间隔才扫描，忙碌结束后可立即补扫。
+    autoPollTimer = setInterval(maybeAutoSyncEmail, 1000);
+    maybeAutoSyncEmail();
   }
 
-  function maybeAutoSyncEmail() {
-    if (!activeTrip || activeTrip.status !== "active") return;
-    if (!getEnabledEmailAccounts().length) return;
-    const pollMin = Number(cachedEmailCfg.poll_min ?? 5);
-    if (!pollMin || pollMin <= 0) return;
-    if (Date.now() - lastAutoSyncTs >= pollMin * 60 * 1000 - 5000) {
-      syncEmail(true);
-    }
+  function maybeAutoSyncEmail(force = false) {
+    if (force === true && !isSyncingEmail) forceAutoSyncPending = true;
+    const pollMin = Number(cachedEmailCfg?.poll_min ?? DEFAULT_POLL_MIN);
+    if (!pollMin || pollMin <= 0) { forceAutoSyncPending = false; return; }
+    if (document.visibilityState !== "visible" || navigator.onLine === false) return;
+    if (!activeTrip || activeTrip.status !== "active" || !getEnabledEmailAccounts().length) return;
+    if (busy() || dialog.open || document.body.classList.contains("is-reordering")) return;
+    const elapsed = Date.now() - lastAutoSyncTs;
+    const due = !lastAutoSyncTs || elapsed >= pollMin * 60 * 1000;
+    // 连续切换、回前台或恢复网络时，5秒内已发起扫描则不重复。
+    const resumeDue = forceAutoSyncPending && (!lastAutoSyncTs || elapsed >= 5000);
+    forceAutoSyncPending = false;
+    if (due || resumeDue) syncEmail(true).catch(() => {});
   }
 
   $("btn-test-email").addEventListener("click", () =>
@@ -2347,7 +2365,7 @@
       return;
     }
     if (!cachedEmailCfg || !Array.isArray(cachedEmailCfg.accounts)) {
-      cachedEmailCfg = { accounts: [], poll_min: parseInt($("em-poll-min").value, 10) || 5 };
+      cachedEmailCfg = normalizeEmailCfg(null);
     }
     if (editingEmailId) {
       const target = cachedEmailCfg.accounts.find((a) => a.id === editingEmailId);
@@ -2418,7 +2436,12 @@
     archivedFileNames = new Set((await E.dbGet("archived_filenames", [])) || []);
     rebuildArchivedIndex();
     try {
-      cachedEmailCfg = normalizeEmailCfg(await W.loadEmail());
+      const raw = await W.loadEmail();
+      cachedEmailCfg = normalizeEmailCfg(raw);
+      if (raw && raw.poll_policy_version !== POLL_POLICY_VERSION) {
+        // 仅迁移频率与标记，保留原账号、授权码及加密存储。
+        try { await W.saveEmail({ ...raw, poll_min: cachedEmailCfg.poll_min, poll_policy_version: POLL_POLICY_VERSION }); } catch (_) {}
+      }
     } catch {
       cachedEmailCfg = normalizeEmailCfg(null);
       $("view-email").querySelector(".hint-text").textContent="邮箱配置无法解密，已暂停邮箱操作。请使用原浏览器和 HTTPS。";
@@ -2426,10 +2449,9 @@
       $("em-poll-min").disabled=true;
     }
     await migrateLegacyBlobs();
-    $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? 5);
+    $("em-poll-min").value = String(cachedEmailCfg.poll_min ?? DEFAULT_POLL_MIN);
     renderEmailAccounts();
     updateNotifyStatusUI();
-    setupAutoEmailPoller();
     if (activeTrip?.files?.length) E.sortInvoicesByItinerary(activeTrip.files,activeTrip.destination);
     renderTrip();
     renderArchive();
@@ -2492,6 +2514,9 @@
     init().then(()=>{
       clearTimeout(window.invoiceStartupTimer);
       const n=$("startup-notice"); if(n)n.hidden=true;
+      // 本地行程、账号及删除指纹恢复成功后立即发起首次同步。
+      initializing=false;
+      setupAutoEmailPoller();
     }).catch(()=>{
       clearTimeout(window.invoiceStartupTimer);
       const n=$("startup-notice");
