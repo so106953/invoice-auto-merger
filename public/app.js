@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=58";
+        "/vendor/pdf.worker.min.js?v=59";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,13 +317,13 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=58";
+            "/vendor/pdf.worker.min.js?v=59";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
-          cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/",
+          cMapUrl: new URL("/vendor/pdfjs-data/cmaps/",location.href).href,
           cMapPacked: true,
-          standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/",
+          standardFontDataUrl: new URL("/vendor/pdfjs-data/standard_fonts/",location.href).href,
         }).promise;
         $("preview-sub").textContent = `原版 PDF · 共 ${pdf.numPages} 页 · ${formatBytes(blob.size)}（双指可放大缩小，原文件无损）`;
         stage.innerHTML = "";
@@ -1083,8 +1083,9 @@
       const scanButton=card.querySelector(".scan-recheck");
       if(scanButton) scanButton.onclick=async()=>{
         if(busy()||scanRecovering) return toast("正在识别另一张票据，请稍后重试");
-        attemptedScans.add(f.id);
+        recordScanAttempt(f.id);
         await recoverOneScan(f);
+        scheduleScanRecovery();
       };
       const autoDate=card.querySelector(".auto-date:not(.scan-recheck)");
       if (autoDate) autoDate.onclick=async()=>{
@@ -1517,9 +1518,13 @@
   function analyzeExtractedInvoice(extracted,name,ctx) {
     const fresh=E.analyzeInvoiceMeta(extracted.text,name,ctx,activeTrip.destination,extracted.amountBody ?? extracted.text,extracted.amountLayout || "");
     fresh.scan_only=Boolean(extracted.scanOnly);
+    if(extracted.ocrAmountConflict) {
+      fresh.amount=null;fresh.amount_source="";
+      fresh.amount_warning="多次票面识别的总金额不一致，请核对原件";
+    }
     if(extracted.ocrAmountRepaired && fresh.category==="hotel_folio" && fresh.amount!=null) {
-      fresh.amount_source="水单消费合计（金额列局部复识别，与付款核对一致）";
-      fresh.amount_warning="印章遮挡，金额经局部识别复核，请核对原件";
+      fresh.amount_source="水单消费合计（金额列局部复识别一致）";
+      fresh.amount_warning=extracted.ocrCellVerified?"":"印章遮挡，金额经局部识别复核，请核对原件";
     }
     fresh.ocr_version=(extracted.ocrUsed||extracted.ocrError)?E.OCR_VERSION:0;
     fresh.ocr_error=extracted.ocrError||"";
@@ -1529,7 +1534,10 @@
   function refreshEvidence(inv, fresh, hasReadableBody=true) {
     // Legacy manual amounts lacked a flag. Keep the previous number for audit when a verified re-read changes it.
     // Never replace a previously OCR'd image amount using PDF metadata alone on startup.
-    if (hasReadableBody || fresh.amount != null) E.refreshAmountEvidence(inv,fresh);
+    if (hasReadableBody || fresh.amount != null) {
+      // An incomplete re-read cannot erase a previously established value.
+      if(fresh.amount!=null || !Number.isFinite(inv.amount) || /不同|不一致/.test(fresh.amount_warning||"")) E.refreshAmountEvidence(inv,fresh);
+    }
     else if (!inv.amount_manual && E.amountNeedsRefresh(inv) && !(inv.amount_version>=52 && Number.isFinite(inv.amount) && inv.amount_source && !inv.amount_warning)) {
       if (Number.isFinite(inv.amount)) inv.previous_amount=inv.amount;
       inv.amount=null;
@@ -1591,16 +1599,28 @@
     return !fresh.category_unread || fresh.category_formal || inv.category==="other";
   }
 
-  const attemptedScans=new Set();
+  const attemptedScans=new Map();
   let scanRecoveryTimer=null;
   let scanRecovering=false;
+  function recordScanAttempt(id) {
+    const last=attemptedScans.get(id)||{count:0};
+    attemptedScans.set(id,{count:last.count+1,at:Date.now()});
+  }
   function needsScanRecovery(f) {
     const inv=f.invoice||{};
-    if(inv.scan_only && !inv.ocr_version) return true;
-    return inv.scan_only && (!inv.ocr_version || inv.ocr_version!==E.OCR_VERSION) &&
-      (!inv.category_manual && (inv.category_warning || inv.category==="other")) ||
-      inv.scan_only && inv.ocr_version!==E.OCR_VERSION &&
-      ((!inv.amount_manual && inv.amount==null) || (inv.category==="hotel_folio" && !inv.checkin_date));
+    if(!inv.scan_only)return false;
+    const incomplete=(!inv.amount_manual && inv.amount==null) ||
+      (inv.category==="hotel_folio" && (!inv.checkin_date || !inv.checkout_date)) ||
+      (!inv.category_manual && (inv.category_warning || inv.category==="other"));
+    const transient=/超时|加载|网络|worker|无法运行|失败|未识别到.*文字/i.test(inv.ocr_error||"");
+    if(!inv.ocr_version)return true;
+    return (inv.ocr_version!==E.OCR_VERSION && (incomplete || transient)) || (transient && incomplete);
+  }
+  function scanRetryDelay(f) {
+    const a=attemptedScans.get(f.id);
+    if(!a)return 0;
+    if(a.count>=2)return Infinity;
+    return Math.max(0,45000-(Date.now()-a.at));
   }
   async function recoverOneScan(f) {
     const trip=activeTrip;
@@ -1610,19 +1630,20 @@
     try {
       const buf=await getFileBuffer(f);
       if(!buf) {toast("原件缓存暂不可用，未修改数据");return false;}
-      const ex=await E.extractPdfTextInBrowser(buf,{onStatus:msg=>{if(!busy())toast(msg);}});
+      const ex=await E.extractPdfTextInBrowser(buf,{filename:f.name,onStatus:msg=>{if(!busy())toast(msg);}});
       // OCR 可以在用户上传下一张时运行；只在结果落库时互斥。
       while(activeTrip===trip && trip.files.includes(f) && busy()) await new Promise(r=>setTimeout(r,250));
       if(activeTrip!==trip || !trip.files.includes(f)) return false;
       managing=true;committing=true;
       const fresh=analyzeExtractedInvoice(ex,f.name,f.extra_ctx||f.from_archive||"");
-      if(!ex.ocrUsed) {
+      if(!ex.ocrUsed && !E.inspectPageEvidence(ex.amountBody||"",ex.amountLayout||"",f.name).complete) {
         f.invoice.ocr_version=E.OCR_VERSION;
         f.invoice.ocr_error=ex.ocrError||"未识别到有效文字";
         await persistState();renderTrip();if(dialog.open && draft) previewOrder();
         toast("OCR暂未成功，原件保留，可重试或手动确认");return false;
       }
       const inv=f.invoice;
+      if(!ex.ocrUsed) {fresh.ocr_version=E.OCR_VERSION;fresh.ocr_error="";}
       refreshEvidence(inv,fresh,true);
       if(canUpdateCategory(inv,fresh)) {
         inv.category=fresh.category;inv.category_label=fresh.category_label;inv.category_icon=fresh.category_icon;
@@ -1638,18 +1659,23 @@
   function scheduleScanRecovery() {
     clearTimeout(scanRecoveryTimer);
     const next=async()=>{
-      if(!activeTrip?.files?.length||!activeTrip.files.some(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id))) return;
-      if(document.visibilityState!=="visible"||navigator.onLine===false||busy()||scanRecovering) {
+      const pending=(activeTrip?.files||[]).filter(f=>needsScanRecovery(f)&&Number.isFinite(scanRetryDelay(f)));
+      if(!pending.length)return;
+      if(document.visibilityState!=="visible"||busy()||scanRecovering) {
         scanRecoveryTimer=setTimeout(next,4000);return;
       }
-      const f=activeTrip.files.find(f=>needsScanRecovery(f)&&!attemptedScans.has(f.id));
-      if(!f)return;
-      attemptedScans.add(f.id);
+      const f=pending.find(f=>scanRetryDelay(f)===0);
+      if(!f){scanRecoveryTimer=setTimeout(next,Math.max(1000,Math.min(...pending.map(scanRetryDelay))));return;}
+      recordScanAttempt(f.id);
       await recoverOneScan(f);
       scanRecoveryTimer=setTimeout(next,1000);
     };
     scanRecoveryTimer=setTimeout(next,1500);
   }
+  if(typeof document!=="undefined")document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible")scheduleScanRecovery();
+  });
+  if(typeof window!=="undefined")window.addEventListener("online",()=>scheduleScanRecovery());
 
   async function addPdfBuffers(entries, source = "manual") {
     if (!activeTrip) {
@@ -1693,7 +1719,7 @@
           let extracted = { text: "", pageCount: existing.pageCount || 1 };
           try {
             const buf = (await getFileBuffer(existing)) || item.buffer;
-            extracted = await E.extractPdfTextInBrowser(buf,{allowOcr:false});
+            extracted = await E.extractPdfTextInBrowser(buf,{allowOcr:false,filename:existing.name});
           } catch (_) {}
           const fresh = analyzeExtractedInvoice(extracted,existing.name,mergedCtx);
           if (existing.invoice && extracted.pageCount>0 && extracted.amountBody!==undefined) refreshEvidence(existing.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
@@ -1715,7 +1741,7 @@
 
       let extracted = { text: "", pageCount: 1, scanOnly:true, ocrError:"正文暂未读取，可重新识别" };
       try {
-        extracted = await E.extractPdfTextInBrowser(item.buffer, { allowOcr: false });
+        extracted = await E.extractPdfTextInBrowser(item.buffer, { allowOcr: false, filename:item.name });
       } catch (_) {}
 
       await saveBlobData(blobKey, item.buffer);
@@ -2031,7 +2057,7 @@
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
-              const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr:!scanRecovering,onStatus: (msg) => toast(msg) });
+              const extracted = await E.extractPdfTextInBrowser(buf, { filename:f.name,allowOcr:!scanRecovering,onStatus: (msg) => toast(msg) });
               const fresh = analyzeExtractedInvoice(extracted,f.name,f.extra_ctx || f.from_archive || "");
               if (f.invoice) refreshEvidence(f.invoice,fresh,Boolean(extracted.amountBody?.replace(/\s/g,"").length>=12));
               if (!f.invoice) f.invoice = fresh;
@@ -2675,7 +2701,7 @@
           const buf = await getFileBuffer(f);
           if (buf) {
             try {
-              const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false });
+              const extracted = await E.extractPdfTextInBrowser(buf, { allowOcr: false,filename:f.name });
               const fresh = analyzeExtractedInvoice(extracted,f.name,f.extra_ctx || f.from_archive || "");
               if (f.invoice) {
                 const prior=JSON.stringify(f.invoice);

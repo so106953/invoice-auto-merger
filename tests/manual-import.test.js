@@ -29,7 +29,7 @@ test("一个损坏文件不阻止后续有效PDF；失败提示明确",async()=>
 });
 test("保存原件不等待OCR，原件保存后再后台识别；待识别文件不因分类筛选隐藏",()=>{
  const add=chunk("  async function addPdfBuffers","  async function loadAllTripBuffers");
- assert.match(add,/extractPdfTextInBrowser\(item.buffer, \{ allowOcr: false \}\)/);
+ assert.match(add,/extractPdfTextInBrowser\(item.buffer, \{ allowOcr: false, filename:item.name \}\)/);
  assert.match(add,/await saveBlobData[\s\S]*?await persistState[\s\S]*?scheduleScanRecovery/);
  assert.match(add,/原件已保存，(?:正在)?等待图片文字识别/);
  assert.match(add,/source==="manual"[^\n]*invoice-search[^\n]*isInvoiceListCollapsed=false/);
