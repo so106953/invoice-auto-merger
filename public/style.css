@@ -1357,3 +1357,7 @@ dialog .btn { width:100%; font-size:15px; min-height:46px; }
 .evidence dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; }
 
 .folio-review{margin-top:8px}.folio-review-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}.folio-review-actions input{min-width:0;width:105px;flex:1 1 90px;font-size:16px;padding:8px;border:1px solid var(--line,#b4c2b9);border-radius:8px;background:transparent;color:inherit}.folio-review-actions .btn{font-size:13px;padding:8px;min-height:36px;white-space:nowrap}
+
+/* Keep hotel folio review controls readable on small screens. */
+.folio-review-actions label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 1 100%;font-size:13px}
+.folio-review-actions label input{width:auto;flex:0 1 68%;min-width:0;max-width:100%}

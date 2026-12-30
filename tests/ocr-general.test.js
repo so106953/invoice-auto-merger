@@ -34,11 +34,15 @@ test("识别失败后有限自动重试，更新时只重识别旧失败件",()=
  const vm=require("node:vm"),src=fs.readFileSync(path.join(__dirname,"../public/app.js"),"utf8");
  const box={E,Date};vm.createContext(box);
  vm.runInContext(src.slice(src.indexOf("  const attemptedScans=new Map();"),src.indexOf("  async function recoverOneScan")),box);
- const f={id:"new",invoice:{scan_only:true,ocr_version:59,ocr_error:"OCR模型初始化超时",amount:null}};
+ const f={id:"new",invoice:{scan_only:true,ocr_version:60,ocr_error:"OCR模型初始化超时",amount:null}};
  assert.equal(box.needsScanRecovery(f),true);
  assert.equal(box.scanRetryDelay(f),0);
  box.recordScanAttempt(f.id);assert.ok(box.scanRetryDelay(f)>0);
+ box.recordScanAttempt(f.id);assert.ok(box.scanRetryDelay(f)>0);
  box.recordScanAttempt(f.id);assert.equal(box.scanRetryDelay(f),Infinity);
+ assert.equal(box.needsScanRecovery({invoice:{scan_only:true,ocr_version:60,amount:null,category:"hotel_folio",ocr_error:""}}),true);
+ assert.equal(box.needsScanRecovery({invoice:{scan_only:true,ocr_version:60,amount:319,category:"hotel_folio",checkin_date:"",checkout_date:"2026-12-30",ocr_error:""}}),true);
+ assert.equal(box.needsScanRecovery({invoice:{scan_only:true,ocr_version:60,amount:319,category:"hotel_folio",checkin_date:"2026-12-29",checkout_date:"2026-12-30",ocr_error:""}}),false);
  assert.equal(box.needsScanRecovery({invoice:{scan_only:true,ocr_version:58,amount:456.78,category:"hotel_folio",checkin_date:"2026-12-29",checkout_date:"2026-12-30"}}),false);
  assert.equal(box.needsScanRecovery({invoice:{scan_only:true,ocr_version:58,amount:null,category:"hotel_folio"}}),true);
 });
@@ -57,4 +61,42 @@ test("定位红章干扰的消费合计金额，只采纳同一行右侧唯一�
  assert.equal(E.folioLabelAmountCell({words},1000,1600).amount,31900);
  assert.equal(E.folioLabelAmountCell({words:[...words,word("99.00",650,501)]},1000,1600),null);
  assert.equal(E.folioLabelAmountCell({words:words.filter(w=>w.text!=="319.00")},1000,1600),null);
+});
+test("关键字段不完整的同版本扫描件保留重试资格；完整候选优先于文字更多的残缺候选",()=>{
+ const wrong="酒店结账单\n付款合计 456.78\n"+"电子发票 酒店 房费 销售方 购买方 开票日期 发票号码 订单号 税额 通行费".repeat(4);
+ const complete=E.selectPageRead([{text:wrong,layout:wrong},{text:folio,layout:folio}],"酒店扫描.pdf");
+ assert.equal(complete.evidence.complete,true);assert.equal(complete.evidence.amount,456.78);
+ const vm=require("node:vm"),src=fs.readFileSync(path.join(__dirname,"../public/app.js"),"utf8");
+ const box={E,Date};vm.createContext(box);
+ vm.runInContext(src.slice(src.indexOf("  const attemptedScans=new Map();"),src.indexOf("  async function recoverOneScan")),box);
+ const f={id:"partial",invoice:{scan_only:true,ocr_version:E.OCR_VERSION,category:"hotel_folio",amount:null,ocr_error:""}};
+ assert.ok(box.needsScanRecovery(f));
+ f.invoice.amount=456.78;assert.ok(box.needsScanRecovery(f));
+ f.invoice.checkin_date="2026-12-29";f.invoice.checkout_date="2026-12-30";assert.equal(box.needsScanRecovery(f),false);
+});
+test("后台画布使用 print intent，避免 WebKit 离屏渲染依赖 animation frame；局部复识别不修改原件",()=>{
+ const src=fs.readFileSync(path.join(__dirname,"../public/engine.js"),"utf8");
+ const ocr=src.slice(src.indexOf("  async function verifyFolioCell"),src.indexOf("  // 根据 PDF 文字坐标"));
+ assert.equal([...ocr.matchAll(/page\.render\(/g)].length,[...ocr.matchAll(/page\.render\(\{intent:"print"/g)].length);
+ assert.match(ocr,/async function readFolioStrips/);
+ assert.match(src,/data: copy/);
+});
+test("用户核对的入住和离店日期不被后续复识别改写",()=>{
+ const vm=require("node:vm"),src=fs.readFileSync(path.join(__dirname,"../public/app.js"),"utf8");
+ const box={E,isAttachment:()=>true};vm.createContext(box);
+ vm.runInContext(src.slice(src.indexOf("  function refreshEvidence"),src.indexOf("  function canUpdateCategory")),box);
+ const inv={category:"hotel_folio",stay_dates_manual:true,date_manual:true,checkin_date:"2026-12-29",checkout_date:"2026-12-30",date:"2026-12-30",amount_manual:true,amount:456.78};
+ const fresh={category:"hotel_folio",checkin_date:"2026-12-28",checkout_date:"2026-12-29",date:"2026-12-29",amount:433.78,scan_only:true,ocr_version:E.OCR_VERSION};
+ box.refreshEvidence(inv,fresh,true);
+ assert.equal(inv.checkin_date,"2026-12-29");assert.equal(inv.checkout_date,"2026-12-30");assert.equal(inv.date,"2026-12-30");assert.equal(inv.amount,456.78);
+});
+test("WebKit 日期字段分隔符误读为分号时仍读取明确的到店和离店日期",()=>{
+ const body="酒店结账单\n到店时间;2026-12-29 18, 49\n离店时间；2026-12-30 14: 00\n打印时间;2026-12-30 08:46:02\n消费合计 456.78";
+ const normalized=E.normalizeReceiptOcr(body);
+ const a=E.analyzeInvoiceMeta(normalized,"酒店扫描.pdf","","",normalized,normalized);
+ assert.equal(a.checkin_date,"2026-12-29");assert.equal(a.checkout_date,"2026-12-30");
+ assert.equal(a.amount,456.78);
+ assert.equal(E.inspectPageEvidence(normalized,normalized,"酒店扫描.pdf").complete,true);
+ const plain=E.analyzeInvoiceMeta(body,"酒店扫描.pdf","","",body,body);
+ assert.equal(plain.checkin_date,"2026-12-29");assert.equal(plain.checkout_date,"2026-12-30");
 });

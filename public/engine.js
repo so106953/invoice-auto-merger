@@ -164,7 +164,7 @@
 
     let eventTime = "";
     const timePats = [
-      /(?:发车时间|上车时间|乘车时间|出口时间|通行时间|开票时间|交易时间)[:：]?(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?)?(\d{1,2}:\d{2})/,
+      /(?:发车时间|上车时间|乘车时间|出口时间|通行时间|开票时间|交易时间)[:：;；]?(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?)?(\d{1,2}:\d{2})/,
       /\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?(\d{1,2}:\d{2})/,
     ];
     for (const tp of timePats) {
@@ -179,14 +179,14 @@
     }
 
     const travelPats = [
-      /(?:乘车日期|发车日期|出行日期|通行日期|上车时间|交易日期)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:乘车日期|发车日期|出行日期|通行日期|上车时间|交易日期)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
     // 酒店入住/离店日期单独提取（用于还原“当天交通 → 当晚入住酒店+水单 → 次日返程交通”的真实行动轨迹）
     let checkinDate = "";
     let checkoutDate = "";
-    const ciM = nospace.match(/(?:入住日期|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+    const ciM = nospace.match(/(?:入住日期|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
     if (ciM) checkinDate = normalizeDateStr(ciM[1], ciM[2], ciM[3]);
-    const coM = nospace.match(/(?:离店日期|离店时间|离开日期|离开时间|结账日期|结账时间|退房日期|退房时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
+    const coM = nospace.match(/(?:离店日期|离店时间|离开日期|离开时间|结账日期|结账时间|退房日期|退房时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
     if (coM) checkoutDate = normalizeDateStr(coM[1], coM[2], coM[3]);
     if (!checkinDate && (category === "hotel_invoice" || category === "hotel_folio")) {
       const rangeM = nospace.match(/(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?(?:至|~|到|-)(20\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/);
@@ -197,15 +197,15 @@
     }
 
     const hotelPats = [
-      /(?:离店日期|离店时间|离开日期|离开时间|结账日期|结账时间|退房日期|退房时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
-      /(?:入住日期|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:离店日期|离店时间|离开日期|离开时间|结账日期|结账时间|退房日期|退房时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:入住日期|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
     const issuePats = [
-      /开票日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
-      /填开日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
-      /制单日期[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
-      /(?:打印日期|打印时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
-      /申请(?:开票)?(?:日期|时间)[:：]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /开票日期[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /填开日期[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /制单日期[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /(?:打印日期|打印时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
+      /申请(?:开票)?(?:日期|时间)[:：;；]?(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})日?/,
     ];
 
     // 精准识别开票/出行日期：酒店发票优先开票日期、酒店水单优先离店日期、交通优先出行/通行日、油票优先开票日
@@ -270,7 +270,7 @@
     return Boolean(inv && !inv.amount_manual &&
       (inv.amount_version < (inv.category === "toll_itinerary" ? AMOUNT_VERSION : 54) || !inv.amount_version));
   }
-  const OCR_VERSION = 59;
+  const OCR_VERSION = 60;
   const ROUTE_VERSION = 53;
   const amountNumber = "(?:\\d{1,3}(?:,\\d{3})+|\\d{1,7})(?:\\.\\d{1,2})?";
   const amountValue = "[:=]?\\s*[【\\[(]?\\s*[¥￥]?\\s*(" + amountNumber + ")(?![\\d.,%])";
@@ -1164,15 +1164,15 @@
       // worker under memory pressure. Use the bundled non-SIMD core on iOS.
       const ios=/iPhone|iPad|iPod/.test(globalScope.navigator?.userAgent||"") ||
         (globalScope.navigator?.platform==="MacIntel" && globalScope.navigator?.maxTouchPoints>1);
-      const initialize=async core=>{
+      const initialize=async (core,cacheMethod="write")=>{
         const pending=globalScope.Tesseract.createWorker("chi_sim+eng",1,{
           workerPath:base+"worker.min.js",corePath:base,langPath:base,workerBlobURL:false,
-          cachePath:"invoice-ocr-v54",gzip:true,...(core?{corePath:base+core}:{})
+          cachePath:"invoice-ocr-v54",cacheMethod,gzip:true,...(core?{corePath:base+core}:{})
         });
         try{return await withTimeout(pending,80000,"OCR模型初始化超时");}
         catch(err){pending.then(w=>w.terminate()).catch(()=>{});throw err;}
       };
-      if(ios)return initialize("tesseract-core-lstm.wasm.js");
+      if(ios){try{return await initialize("tesseract-core-lstm.wasm.js");}catch(_){return initialize("tesseract-core-lstm.wasm.js","none");}}
       try{return await initialize("");}catch(_){return initialize("tesseract-core-lstm.wasm.js");}
     })().catch(err=>{ _ocrWorkerPromise=null;throw err; });
     return _ocrWorkerPromise;
@@ -1239,9 +1239,9 @@
   function normalizeReceiptOcr(text) {
     // 有限修正常见扫描错字与日期标点；只在明确的日期字段或日期列内处理。
     return normalizeExtracted(text).replace(/陶店日期|离店曰期|离店日朔/g,"离店日期")
-      .replace(/(入住日期|离店日期|打印日期|打印时间|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间|离店时间)\s*[“”‘’"'|]+\s*(?=20\d{2})/g,"$1:")
+      .replace(/(入住日期|离店日期|打印日期|打印时间|入住时间|到店日期|到店时间|入店日期|入店时间|抵店日期|抵店时间|离店时间)\s*[“”‘’"'|;；,，]+\s*(?=20\d{2})/g,"$1:")
       .replace(/(20\d{2})\s*[-./年~～]\s*(\d{1,2})\s*[-./月~～\s]\s*(\d{1,2})(?=\D|$)/g,"$1-$2-$3")
-      .replace(/(20\d{2}-\d{1,2}-\d{1,2}\s+\d{1,2})\s*[;；]\s*(\d{2})(?!\d)/g,"$1:$2")
+      .replace(/(20\d{2}-\d{1,2}-\d{1,2}\s+\d{1,2})\s*[;；,，]\s*(\d{2})(?!\d)/g,"$1:$2")
       .replace(/(\d)\s*,\s*(?=\d{3}(?:\.|\b))/g,"$1,")
       .replace(/(\d)\s*\.\s*(?=\d{2}(?:\D|$))/g,"$1.");
   }
@@ -1335,6 +1335,16 @@
     }
     return null;
   }
+  function ocrPngBytes(canvas) {
+    // Tesseract internally calls canvas.toBlob, whose callback can stall in
+    // offscreen/background WebKit. Send explicit PNG bytes instead, never the
+    // original PDF and never across the network.
+    const url=canvas.toDataURL("image/png"), prefix="data:image/png;base64,";
+    if(!url.startsWith(prefix))throw new Error("票面图像编码失败");
+    const binary=globalScope.atob(url.slice(prefix.length)), bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+    return bytes;
+  }
   async function verifyFolioCell(page,viewportScale,angle,canvas,data,layout,worker,setOcrParameters) {
     if(!/结账单|宾客账单|水单|房费/.test(amountText(layout)))return null;
     if(extractAmountEvidence(layout,"","hotel_folio",layout).amount!=null)return null;
@@ -1350,7 +1360,7 @@
         crop.width=(right-left)*zoom;crop.height=(bottom-top)*zoom;
         const cc=crop.getContext("2d",{willReadFrequently:true});
         cc.fillStyle="#fff";cc.fillRect(0,0,crop.width,crop.height);
-        await withTimeout(page.render({canvasContext:cc,viewport:page.getViewport({scale:viewportScale*zoom,rotation:angle}),transform:[1,0,0,1,-left*zoom,-top*zoom]}).promise,20000,"票面金额重绘超时");
+        await withTimeout(page.render({intent:"print",canvasContext:cc,viewport:page.getViewport({scale:viewportScale*zoom,rotation:angle}),transform:[1,0,0,1,-left*zoom,-top*zoom]}).promise,20000,"票面金额重绘超时");
         const im=cc.getImageData(0,0,crop.width,crop.height);
         for(let i=0;i<im.data.length;i+=4) {
           const v=im.data[i]<threshold?0:255;
@@ -1358,7 +1368,7 @@
         }
         cc.putImageData(im,0,0);
         await setOcrParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:"0123456789.,",preserve_interword_spaces:"1"});
-        const rr=await withTimeout(worker.recognize(crop),15000,"票面金额复识别超时");
+        const rr=await withTimeout(worker.recognize(ocrPngBytes(crop)),15000,"票面金额复识别超时");
         reads.push(String(rr?.data?.text||"").trim().replace(/\s/g,""));
       }
       const valid=reads.filter(v=>/^(?:\d{1,3}(?:,\d{3})+|\d{1,7})\.\d{2}$/.test(v)).map(cents);
@@ -1391,29 +1401,59 @@
     return e.readable<12 || !e.complete;
   }
   function selectPageRead(candidates,filename="") {
-    const ranked=candidates.filter(c=>c.text?.trim()).map(c=>({...c,evidence:inspectPageEvidence(c.text,c.layout,filename)})).sort((a,b)=>b.evidence.score-a.evidence.score);
+    const ranked=candidates.filter(c=>c.text?.trim()).map(c=>({...c,evidence:inspectPageEvidence(c.text,c.layout,filename)})).sort((a,b)=>Number(b.evidence.complete)-Number(a.evidence.complete)||b.evidence.score-a.evidence.score);
     if(!ranked.length)return {text:"",layout:"",error:"OCR未识别到文字"};
     const best=ranked[0];
     // Never select different monetary values just by confidence or by the amount
     // on another document. Expose a review warning instead.
     const values=new Set(ranked.filter(c=>c.evidence.markers>=1 && c.evidence.amount!=null).map(c=>Math.round(c.evidence.amount*100)));
-    return {...best,amountConflict:values.size>1,error:""};
+    return {...best,amountConflict:Boolean(best.amountConflict||values.size>1),error:best.error||""};
   }
 
-  async function ocrPdfPage(pdf, onStatus, filename="", pageNumber=1) {
+  async function readFolioStrips(page,base,canvas,worker,setOcrParameters,filename,onStatus) {
+    const strip=document.createElement("canvas"), parts=[];
+    try {
+      // Separate dense header and accounting section at higher resolution,
+      // while keeping each canvas below mobile memory limits.
+      const sections=[[0,.42],[.30,.72],[.60,1]];
+      for(const [start,end] of sections) {
+        const scale=Math.min(4,2100/Math.max(1,base.width),Math.sqrt(3200000/Math.max(1,base.width*base.height*(end-start))));
+        const vp=page.getViewport({scale,rotation:base.rotation});
+        const top=Math.floor(vp.height*start),height=Math.ceil(vp.height*end)-top;
+        strip.width=Math.ceil(vp.width);strip.height=height;
+        const ctx=strip.getContext("2d",{willReadFrequently:true});
+        ctx.fillStyle="#fff";ctx.fillRect(0,0,strip.width,strip.height);
+        if(onStatus)onStatus("正在分区复识别入住日期和消费合计...");
+        await withTimeout(page.render({intent:"print",canvasContext:ctx,viewport:vp,transform:[1,0,0,1,0,-top]}).promise,25000,"票面分区绘制超时");
+        suppressRedStamp(ctx,strip.width,strip.height);
+        await setOcrParameters({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"",preserve_interword_spaces:"1"});
+        const result=await withTimeout(worker.recognize(ocrPngBytes(strip)),60000,"票面分区识别超时");
+        const data=result?.data||{}, layout=normalizeReceiptOcr(ocrLayoutRows(data)),words=normalizeReceiptOcr(ocrCoordinateRows(data.words||[]).map(r=>r.text).join("\n"));
+        // Keep each crop as a separate observation; duplicate rows in the
+        // overlapping strips must not create additional charges.
+        parts.push(layout||words||normalizeReceiptOcr(data.text||""));
+      }
+      const rows=[...new Set(parts.flatMap(p=>p.split("\n")).map(r=>r.trim()).filter(Boolean))];
+      const merged=rows.join("\n");
+      return {text:merged,layout:merged,amountRepaired:false};
+    } finally {strip.width=1;strip.height=1;}
+  }
+
+  async function ocrPdfPage(pdf, onStatus, filename="", pageNumber=1, scanAttempt=1) {
     if (typeof document === "undefined") return {text:"",layout:"",error:"当前环境无法运行图片OCR"};
     let canvas=null;
     try {
       if (onStatus) onStatus("扫描件：正在加载本地 OCR（首次需要下载识别模型）...");
       const page=await pdf.getPage(pageNumber), base=page.getViewport({scale:1});
       // 扫描长票据读取整页，不截断底部消费合计；限制总像素以兼容手机。
-      const scale=Math.min(2.5,1550/Math.max(1,base.width),4500/Math.max(1,base.height),Math.sqrt(6000000/Math.max(1,base.width*base.height)));
+      const targetWidth=scanAttempt===2?1900:scanAttempt>=3?1250:1550;
+      const scale=Math.min(3,targetWidth/Math.max(1,base.width),4500/Math.max(1,base.height),Math.sqrt(6000000/Math.max(1,base.width*base.height)));
       const vp=page.getViewport({scale});
       canvas=document.createElement("canvas");
       canvas.width=Math.max(1,Math.round(vp.width));canvas.height=Math.max(1,Math.round(vp.height));
       const ctx=canvas.getContext("2d",{willReadFrequently:true});
       ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
-      await withTimeout(page.render({canvasContext:ctx,viewport:vp}).promise,25000,"票面绘制超时");
+      await withTimeout(page.render({intent:"print",canvasContext:ctx,viewport:vp}).promise,25000,"票面绘制超时");
       // Only a tiny preview is used to reject a genuinely blank page, avoiding
       // an extra full-resolution pixel buffer on mobile.
       const thumb=document.createElement("canvas");thumb.width=128;thumb.height=128;
@@ -1430,7 +1470,7 @@
       const setOcrParameters=params=>withTimeout(worker.setParameters(params),12000,"OCR参数设置超时");
       if(onStatus) onStatus("正在识别整张水单（含消费合计与印章区域）...");
       await setOcrParameters({tessedit_pageseg_mode:"3",tessedit_char_whitelist:"",preserve_interword_spaces:"1"});
-      const res=await withTimeout(worker.recognize(canvas),120000,"OCR 识别超时");
+      const res=await withTimeout(worker.recognize(ocrPngBytes(canvas)),120000,"OCR 识别超时");
       let layout=normalizeReceiptOcr(ocrLayoutRows(res)),amountRepaired=false,cellVerified=false;
       const raw=normalizeReceiptOcr(res?.data?.text||"");
       // Use the clearly printed payment's right-aligned amount column as a locator.
@@ -1465,7 +1505,7 @@
               cc.fillStyle="#fff";cc.fillRect(0,0,crop.width,crop.height);
               if(resize>1) {
                 const high=page.getViewport({scale:scale*resize});
-                await page.render({canvasContext:cc,viewport:high,transform:[1,0,0,1,-left*resize,-y*resize]}).promise;
+                await page.render({intent:"print",canvasContext:cc,viewport:high,transform:[1,0,0,1,-left*resize,-y*resize]}).promise;
               } else cc.drawImage(canvas,left,y,right-left,end-y,0,0,crop.width,crop.height);
               suppressRedStamp(cc,crop.width,crop.height);
               if(threshold){
@@ -1482,7 +1522,7 @@
                 }
               }
               await setOcrParameters({tessedit_pageseg_mode:"7",tessedit_char_whitelist:"0123456789.,",preserve_interword_spaces:"1"});
-              const reread=await withTimeout(worker.recognize(crop),12000,"水单金额区域识别超时");
+              const reread=await withTimeout(worker.recognize(ocrPngBytes(crop)),12000,"水单金额区域识别超时");
               reads.push(String(reread?.data?.text||"").trim().replace(/ /g,""));
               // Verify each 3-pass group independently; conflicting decimal reads must not be accepted.
               if(stopEarly&&reads.length===3&&(confirmCroppedFolioTotal(before[0],reads)!==null||confirmSpacedFolioTotal(before[0],reads,spaces)!==null))break;
@@ -1514,6 +1554,18 @@
       // A successfully verified crop is stronger than the uncorrected same pass.
       if(!amountRepaired && raw && raw!==layout && !inspectPageEvidence(layout,layout,filename).complete)candidates.push({text:raw,layout:"",amountRepaired:false});
       let chosen=selectPageRead(candidates,filename);
+      if(!chosen.evidence?.complete && (chosen.evidence?.category==="hotel_folio" || /酒店|宾客|水单|结账单/.test(filename+" "+chosen.text))) {
+        try {
+          const strips=await readFolioStrips(page,base,canvas,worker,setOcrParameters,filename,onStatus);
+          if(strips.text)candidates.push(strips);
+          chosen=selectPageRead(candidates,filename);
+        }catch(err) {
+          // Retain any trustworthy fields from earlier passes and retry with
+          // a fresh worker in the next bounded recovery cycle.
+          const old=_ocrWorkerPromise;_ocrWorkerPromise=null;old?.then(w=>w.terminate()).catch(()=>{});
+          return {...chosen,error:String(err?.message||"分区识别未完成").slice(0,120)};
+        }
+      }
       if(!chosen.evidence?.complete) {
         for(const [mode,angle,removeStamp] of [["11",0,false],["6",0,true],["11",0,"contrast"],["11",90,false],["11",270,false],["11",180,false]]) {
           // Rotations are only useful when the page is almost unreadable.
@@ -1523,7 +1575,7 @@
           const alt=page.getViewport({scale,rotation:(base.rotation+angle)%360});
           canvas.width=Math.max(1,Math.round(alt.width));canvas.height=Math.max(1,Math.round(alt.height));
           ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
-          await withTimeout(page.render({canvasContext:ctx,viewport:alt}).promise,25000,"票面重绘超时");
+          await withTimeout(page.render({intent:"print",canvasContext:ctx,viewport:alt}).promise,25000,"票面重绘超时");
           if(removeStamp)suppressRedStamp(ctx,canvas.width,canvas.height);
           if(removeStamp==="contrast"){
             const im=ctx.getImageData(0,0,canvas.width,canvas.height);
@@ -1531,7 +1583,7 @@
             ctx.putImageData(im,0,0);
           }
           await setOcrParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:"",preserve_interword_spaces:"1"});
-          const retry=await withTimeout(worker.recognize(canvas),60000,"OCR复识别超时");
+          const retry=await withTimeout(worker.recognize(ocrPngBytes(canvas)),60000,"OCR复识别超时");
           let alternate=normalizeReceiptOcr(ocrLayoutRows(retry));const plain=normalizeReceiptOcr(retry?.data?.text||"");
           const verified=await verifyFolioCell(page,scale,alt.rotation,canvas,retry?.data,alternate,worker,setOcrParameters);
           if(verified)alternate=verified;
@@ -1582,7 +1634,7 @@
     if (!globalScope.pdfjsLib) return { text: rawDateHint, pageCount: 0, scanOnly:true };
     if (globalScope.pdfjsLib.GlobalWorkerOptions && !globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc) {
       globalScope.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=59";
+        "/vendor/pdf.worker.min.js?v=60";
     }
     const copy = arrayBuffer.slice(0);
     const loadingTask = globalScope.pdfjsLib.getDocument({
@@ -1613,7 +1665,7 @@
       const pages=Math.min(pdf.numPages,3);
       let chosen=selectPageRead(candidates,filename);
       for(let i=1;i<=pages;i++) {
-        const ocr=await ocrPdfPage(pdf,opts.onStatus,filename,i);
+        const ocr=await ocrPdfPage(pdf,opts.onStatus,filename,i,opts.scanAttempt||1);
         if(ocr.text?.trim()) {
           ocrUsed=true;
           if(ocr.error)ocrError=ocr.error;
@@ -1631,6 +1683,7 @@
         ocrCellVerified=Boolean(chosen.cellVerified);
         ocrAmountConflict=Boolean(chosen.amountConflict||candidates.some(c=>c.amountConflict));
         if(chosen.evidence?.complete)ocrError="";
+        else if(!ocrError)ocrError="OCR已读取部分文字，关键字段未完整识别";
       } else ocrError=ocrError||nativeError||"OCR未识别到文字";
     }
     const amountBody=normalizeExtracted(parts.join("\n"));

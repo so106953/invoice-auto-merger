@@ -1,8 +1,8 @@
 // 原子更新：新版本核心资源全部取得后才激活，保留上一版离线降级。
-const CACHE_NAME = "invoice-webapp-v59";
-const PREVIOUS_CACHE = "invoice-webapp-v58";
+const CACHE_NAME = "invoice-webapp-v60";
+const PREVIOUS_CACHE = "invoice-webapp-v59";
 const CDN_CACHE_NAME = "invoice-cdn-v1";
-const ASSETS = ["/", "/index.html", "/style.css?v=59", "/engine.js?v=59", "/city-skyline.js?v=59", "/workspace.js?v=59", "/app.js?v=59", "/manifest.json", "/icon-192.png", "/vendor/pdf-lib.min.js?v=59", "/vendor/pdf.min.js?v=59", "/vendor/pdf.worker.min.js?v=59", "/vendor/jszip.min.js?v=59"];
+const ASSETS = ["/", "/index.html", "/style.css?v=60", "/engine.js?v=60", "/city-skyline.js?v=60", "/workspace.js?v=60", "/app.js?v=60", "/manifest.json", "/icon-192.png", "/vendor/pdf-lib.min.js?v=60", "/vendor/pdf.min.js?v=60", "/vendor/pdf.worker.min.js?v=60", "/vendor/jszip.min.js?v=60"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:"reload"})))).then(()=>self.skipWaiting()));

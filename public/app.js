@@ -9,7 +9,7 @@
   window.addEventListener("load", async () => {
     if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "/vendor/pdf.worker.min.js?v=59";
+        "/vendor/pdf.worker.min.js?v=60";
     }
     if ("serviceWorker" in navigator) {
       const hadController=Boolean(navigator.serviceWorker.controller);
@@ -317,7 +317,7 @@
       try {
         if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "/vendor/pdf.worker.min.js?v=59";
+            "/vendor/pdf.worker.min.js?v=60";
         }
         const pdf = await window.pdfjsLib.getDocument({
           data: rawBytes.slice(0),
@@ -492,9 +492,9 @@
 
   function folioReviewControl(f) {
     const inv=f.invoice||{};
-    if(inv.category!=="hotel_folio"||inv.amount!=null||!inv.ocr_version)return "";
+    if(inv.category!=="hotel_folio"||!inv.ocr_version||(!needsScanRecovery(f)&&inv.amount!=null))return "";
     const pay=Number.isFinite(inv.folio_payment)?`<small>票面付款合计 ¥${inv.folio_payment.toFixed(2)}（不是已确认消费额）</small>`:"";
-    return `<div class="folio-review" data-file-id="${esc(f.id)}">${pay}<div class="folio-review-actions"><button type="button" class="btn btn-secondary folio-review-original">核对原件</button><input class="folio-review-amount" aria-label="核对后填写消费合计" placeholder="消费合计" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal"><button type="button" class="btn btn-secondary folio-review-save">保存</button></div></div>`;
+    return `<div class="folio-review" data-file-id="${esc(f.id)}">${pay}<div class="folio-review-actions"><button type="button" class="btn btn-secondary folio-review-retry">重新识别水单</button><button type="button" class="btn btn-secondary folio-review-original">核对原件</button><input class="folio-review-amount" aria-label="核对后填写消费合计" placeholder="消费合计" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" value="${Number.isFinite(inv.amount)?inv.amount.toFixed(2):""}"><label>入住日期<input aria-label="入住日期" class="folio-review-checkin" type="date" value="${esc(inv.checkin_date||"")}"></label><label>离店日期<input aria-label="离店日期" class="folio-review-checkout" type="date" value="${esc(inv.checkout_date||"")}"></label><button type="button" class="btn btn-secondary folio-review-save">保存核对结果</button></div></div>`;
   }
   function previewOrder() {
     const preview = W.sort(activeTrip.files.map(f=>({...f,invoice:{...f.invoice}})), draft, activeTrip.destination);
@@ -509,17 +509,27 @@
         if(!buf)return toast("原件暂不可用");
         dialog.close();openPdfPreview(buf,f.name,f.name);
       };
+      control.querySelector(".folio-review-retry").onclick=async()=>{
+        if(busy()||scanRecovering)return toast("正在识别，请稍候");
+        attemptedScans.delete(f.id);recordScanAttempt(f.id);
+        await recoverOneScan(f);scheduleScanRecovery();
+      };
       control.querySelector(".folio-review-save").onclick=async()=>{
         if(busy())return toast("当前保存完成后再确认");
         const raw=control.querySelector(".folio-review-amount").value.trim();
-        if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(raw))return toast("请核对原件后填写消费合计金额");
+        if(raw && !/^\d{1,6}(?:\.\d{1,2})?$/.test(raw))return toast("请核对原件后填写消费合计金额");
+        const checkin=control.querySelector(".folio-review-checkin").value;
+        const checkout=control.querySelector(".folio-review-checkout").value;
+        if((checkin||checkout)&&(!checkin||!checkout||checkout<checkin))return toast("请核对并填写正确的入住、离店日期");
+        if(!raw&&!checkin)return toast("请核对原件后填写消费金额或住宿日期");
         const inv=f.invoice,old={...inv};
         if(!activeTrip.files.includes(f))return;
         const value=Math.round(Number(raw)*100)/100;
         managing=true;
         try{
-          Object.assign(inv,{amount:value,amount_manual:true,amount_source:"手动核对原件消费合计",amount_warning:"",amount_version:E.AMOUNT_VERSION});
-          sortCurrent();invalidateMerged();await persistState();renderTrip();if(dialog.open&&draft)previewOrder();toast("水单消费金额已保存");
+          if(raw)Object.assign(inv,{amount:value,amount_manual:true,amount_source:"手动核对原件消费合计",amount_warning:"",amount_version:E.AMOUNT_VERSION});
+          if(checkin&&checkout)Object.assign(inv,{checkin_date:checkin,checkout_date:checkout,stay_dates_manual:true,date:checkout,date_manual:true,date_source:"手动核对水单离店日期"});
+          sortCurrent();invalidateMerged();await persistState();renderTrip();if(dialog.open&&draft)previewOrder();toast("水单核对结果已保存");
         }catch(_){Object.assign(inv,old);toast("保存失败，请重试");}
         finally{managing=false;}
       };
@@ -1030,7 +1040,7 @@
         ${!route && !inv.date_manual && inv.date_source === "PDF元数据日期" ? '<div class="date-note">日期取自 PDF 文件属性，请核对开票日期</div>' : ""}
         ${hints.has(f.id) ? `<div class="date-note">${esc(hints.get(f.id))}</div>` : ""}
         ${evidencePanel(inv)}
-        ${inv.scan_only && (!inv.amount_manual && inv.amount==null || inv.category_warning && !inv.category_manual || inv.ocr_error) ? '<button class="auto-date scan-recheck">重新识别此扫描件</button>' : ""}
+        ${inv.scan_only && (!inv.amount_manual && inv.amount==null || inv.category_warning && !inv.category_manual || inv.ocr_error || inv.category==="hotel_folio" && (!inv.checkin_date || !inv.checkout_date)) ? '<button class="auto-date scan-recheck">重新识别此扫描件</button>' : ""}
         <details class="number-edit"><summary>${inv[numberKey] ? numberLabel+" "+esc(inv[numberKey]) : "补录"+numberLabel}</summary>
           <input type="text" aria-label="${numberLabel}" maxlength="32" value="${esc(inv[numberKey])}"></details>
         <div class="inv-row-bottom">
@@ -1083,6 +1093,7 @@
       const scanButton=card.querySelector(".scan-recheck");
       if(scanButton) scanButton.onclick=async()=>{
         if(busy()||scanRecovering) return toast("正在识别另一张票据，请稍后重试");
+        attemptedScans.delete(f.id);
         recordScanAttempt(f.id);
         await recoverOneScan(f);
         scheduleScanRecovery();
@@ -1582,7 +1593,7 @@
     }
     for (const key of ["issue_date","travel_date","travel_time","travel_end","city","origin","arrival","order_ref","checkin_date","checkout_date","hotel_key","route_version"]) {
       if (inv.category?.startsWith("hotel") && !fresh.category?.startsWith("hotel") && ["city","origin","arrival"].includes(key)) continue;
-      if (fresh[key]) inv[key]=fresh[key];
+      if (fresh[key] && !(inv.stay_dates_manual && ["checkin_date","checkout_date"].includes(key))) inv[key]=fresh[key];
     }
     if (!inv.date_manual && (fresh.issue_date || fresh.travel_date)) {
       inv.date=fresh.date;
@@ -1614,12 +1625,14 @@
       (!inv.category_manual && (inv.category_warning || inv.category==="other"));
     const transient=/超时|加载|网络|worker|无法运行|失败|未识别到.*文字/i.test(inv.ocr_error||"");
     if(!inv.ocr_version)return true;
-    return (inv.ocr_version!==E.OCR_VERSION && (incomplete || transient)) || (transient && incomplete);
+    // Partial OCR with no thrown error is still incomplete; keep it eligible
+    // for bounded recovery, including records imported on an older phone session.
+    return incomplete || (inv.ocr_version!==E.OCR_VERSION && transient);
   }
   function scanRetryDelay(f) {
     const a=attemptedScans.get(f.id);
     if(!a)return 0;
-    if(a.count>=2)return Infinity;
+    if(a.count>=3)return Infinity;
     return Math.max(0,45000-(Date.now()-a.at));
   }
   async function recoverOneScan(f) {
@@ -1630,7 +1643,7 @@
     try {
       const buf=await getFileBuffer(f);
       if(!buf) {toast("原件缓存暂不可用，未修改数据");return false;}
-      const ex=await E.extractPdfTextInBrowser(buf,{filename:f.name,onStatus:msg=>{if(!busy())toast(msg);}});
+      const ex=await E.extractPdfTextInBrowser(buf,{filename:f.name,scanAttempt:attemptedScans.get(f.id)?.count||1,onStatus:msg=>{if(!busy())toast(msg);}});
       // OCR 可以在用户上传下一张时运行；只在结果落库时互斥。
       while(activeTrip===trip && trip.files.includes(f) && busy()) await new Promise(r=>setTimeout(r,250));
       if(activeTrip!==trip || !trip.files.includes(f)) return false;
@@ -1649,8 +1662,9 @@
         inv.category=fresh.category;inv.category_label=fresh.category_label;inv.category_icon=fresh.category_icon;
       }
       sortCurrent();invalidateMerged();await persistState();renderTrip();if(dialog.open && draft) previewOrder();
-      toast(inv.amount!=null?"扫描件重新识别完成，已按轨迹排列":"已重新读取扫描件，金额仍需核对");
-      return inv.amount!=null;
+      const complete=inv.amount!=null && (inv.category!=="hotel_folio" || Boolean(inv.checkin_date&&inv.checkout_date));
+      toast(complete?"扫描件重新识别完成，已按轨迹排列":"已重新读取扫描件，仍有字段待核对");
+      return complete;
     } catch(_) {
       toast("扫描件识别未完成，原件及已保存数据不变");
       return false;
@@ -2067,8 +2081,8 @@
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
-                  if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
-                  if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
+                  if (fresh.checkin_date && !f.invoice.stay_dates_manual) f.invoice.checkin_date = fresh.checkin_date;
+                  if (fresh.checkout_date && !f.invoice.stay_dates_manual) f.invoice.checkout_date = fresh.checkout_date;
                   if (!f.invoice.date_manual && !fresh.category_unread && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date && !/元数据|文件名|邮件/.test(fresh.date_source||"")) {
                     f.invoice.date = fresh.date;
                   }
@@ -2715,8 +2729,8 @@
                   f.invoice.category_label = fresh.category_label;
                   f.invoice.category_icon = fresh.category_icon;
                   if (fresh.hotel_key) f.invoice.hotel_key = fresh.hotel_key;
-                  if (fresh.checkin_date) f.invoice.checkin_date = fresh.checkin_date;
-                  if (fresh.checkout_date) f.invoice.checkout_date = fresh.checkout_date;
+                  if (fresh.checkin_date && !f.invoice.stay_dates_manual) f.invoice.checkin_date = fresh.checkin_date;
+                  if (fresh.checkout_date && !f.invoice.stay_dates_manual) f.invoice.checkout_date = fresh.checkout_date;
                   if (!f.invoice.date_manual && !fresh.category_unread && (fresh.category === "hotel_invoice" || fresh.category === "hotel_folio") && fresh.date && !/元数据|文件名|邮件/.test(fresh.date_source||"")) {
                     f.invoice.date = fresh.date;
                   }
