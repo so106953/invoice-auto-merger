@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>出差发票助手</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Noto+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "ios-blue": "#007AFF",
+            "ios-green": "#34C759",
+            "ios-red": "#FF3B30",
+            "inverse-surface": "#283044",
+            "surface-variant": "#dae2fd",
+            "on-secondary-container": "#00714d",
+            "on-primary-fixed-variant": "#004c6e",
+            "primary": "#006591",
+            "on-primary-container": "#003751",
+            "on-primary-fixed": "#001e2f",
+            "surface-container-low": "#f2f3ff",
+            "surface-container": "#eaedff",
+            "error": "#ba1a1a",
+            "surface-bright": "#faf8ff",
+            "tertiary-fixed-dim": "#ffb2b9",
+            "outline": "#6e7881",
+            "on-tertiary": "#ffffff",
+            "surface-container-high": "#e2e7ff",
+            "background": "#faf8ff",
+            "on-secondary": "#ffffff",
+            "on-tertiary-container": "#6c0021",
+            "on-tertiary-fixed-variant": "#891933",
+            "secondary-fixed-dim": "#4edea3",
+            "on-primary": "#ffffff",
+            "outline-variant": "#bec8d2",
+            "on-secondary-fixed": "#002113",
+            "on-secondary-fixed-variant": "#005236",
+            "primary-fixed": "#c9e6ff",
+            "on-surface": "#131b2e",
+            "secondary-fixed": "#6ffbbe",
+            "tertiary-container": "#f86f83",
+            "primary-container": "#0ea5e9",
+            "surface": "#faf8ff",
+            "surface-tint": "#006591",
+            "secondary": "#006c49",
+            "on-error-container": "#93000a",
+            "primary-fixed-dim": "#89ceff",
+            "on-surface-variant": "#3e4850",
+            "surface-dim": "#d2d9f4",
+            "secondary-container": "#6cf8bb",
+            "surface-container-lowest": "#ffffff",
+            "on-background": "#131b2e",
+            "error-container": "#ffdad6",
+            "inverse-on-surface": "#eef0ff",
+            "inverse-primary": "#89ceff",
+            "on-error": "#ffffff",
+            "on-tertiary-fixed": "#400010",
+            "surface-container-highest": "#dae2fd",
+            "tertiary-fixed": "#ffdadc",
+            "tertiary": "#a93349"
+          },
+          "fontFamily": {
+            "sans": ["-apple-system", "BlinkMacSystemFont", "SF Pro Display", "SF Pro Text", "PingFang SC", "Noto Sans SC", "Noto Sans", "sans-serif"]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Noto Sans SC", "Noto Sans", sans-serif;
+      min-height: max(884px, 100dvh);
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+    }
+    .liquid-glass {
+      background: rgba(255, 255, 255, 0.68);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 8px 32px -8px rgba(19, 27, 46, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+    .liquid-glass-subtle {
+      background: rgba(255, 255, 255, 0.55);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.7);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .animate-breathe {
+      animation: breathe 2.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-[#F2F5FA] text-[#1C1C1E] antialiased selection:bg-[#007AFF]/20 selection:text-[#007AFF]">
+<!-- Mobile-first 390px iOS 26 Viewport Container -->
+<div class="relative min-h-screen w-full max-w-[390px] mx-auto bg-[#F4F7FC] overflow-x-hidden pb-32 shadow-2xl">
+<!-- Atmospheric Sunlit Morning Watercolor Background -->
+<div class="fixed inset-0 max-w-[390px] mx-auto pointer-events-none z-0 overflow-hidden">
+<div class="w-full h-full bg-cover bg-top bg-no-repeat opacity-40" data-alt="A soft, airy, sunlit morning watercolor illustration of Shanghai's Oriental Pearl Tower and The Bund skyline along the Huangpu River. Rendered in a poetic, minimalist light-mode aesthetic with translucent washes of pale sky blue, mint mist, warm ivory sunlight, and gentle morning clouds, creating a serene atmospheric backdrop." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuAOknAj8-C-98Lfsm2NMyOWIvhS6PxfA4Bf2sLbo1oTK5PQdJirDhlAkYdsAbIqpM4CjY57cPUZOFg_d0no3Hih6nURfG2vNEoTc5mDK3zMN1mh_6gQAjTqCs3AwbDxnEMn-heJDSWllN_yZRT1P5T9cNkT8f95EXHoMaoATnFsSIdNCaGL2ThGUDIdWLTAopafl0J-HE2Gk9kTy2ows2IIT_itZJpfYxFLKXTo0Y6k9nfrpYv2fBvEEmJgVgs9K1Q')"></div>
+<div class="absolute inset-0 bg-gradient-to-b from-white/35 via-[#F4F7FC]/70 to-[#F4F7FC]"></div>
+</div>
+<!-- 1. iOS Native Navigation Header (Liquid Glass Top Bar) -->
+<header class="sticky top-0 w-full z-40 bg-white/65 backdrop-blur-xl border-b border-white/70">
+<!-- iOS Status Bar -->
+<div class="flex justify-between items-center px-6 pt-2.5 pb-1 text-[13px] font-semibold tracking-tight text-[#1C1C1E]">
+<span class="tabular-nums">9:41</span>
+<div class="flex items-center gap-1.5">
+<!-- Signal Bars -->
+<div class="flex items-end gap-[1.5px] h-2.5">
+<span class="w-[2.5px] h-1 bg-[#1C1C1E] rounded-full"></span>
+<span class="w-[2.5px] h-1.5 bg-[#1C1C1E] rounded-full"></span>
+<span class="w-[2.5px] h-2 bg-[#1C1C1E] rounded-full"></span>
+<span class="w-[2.5px] h-2.5 bg-[#1C1C1E] rounded-full"></span>
+</div>
+<span class="text-[11px] font-bold tracking-tighter">5G</span>
+<!-- Battery -->
+<div class="flex items-center gap-0.5">
+<div class="w-[22px] h-[11px] rounded-[3.5px] border border-[#1C1C1E]/40 p-[1.5px] flex items-center">
+<div class="w-full h-full bg-[#1C1C1E] rounded-[1.5px]"></div>
+</div>
+<div class="w-[1.5px] h-1 bg-[#1C1C1E]/40 rounded-r-full"></div>
+</div>
+</div>
+</div>
+<!-- App Header Row -->
+<div class="flex justify-between items-center w-full px-4 py-2.5">
+<!-- Left: Apple-style Squircle App Icon + Title & Subtitle -->
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-[12px] bg-gradient-to-br from-[#007AFF] to-[#34C759] flex items-center justify-center shadow-sm text-white shrink-0 border border-white/50">
+<span class="material-symbols-outlined text-[22px]" data-icon="receipt_long">receipt_long</span>
+</div>
+<div class="flex flex-col">
+<h1 class="text-[18px] text-[#1C1C1E] font-bold tracking-tight leading-tight">出差发票助手</h1>
+<p class="text-[11px] text-[#636366] tracking-tight">原版无损 · 轨迹排序 · 自由拖动</p>
+</div>
+</div>
+<!-- Right: Subtle Frosted Status Pill -->
+<div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/75 border border-white/80 backdrop-blur-md shadow-sm">
+<span class="w-2 h-2 rounded-full bg-[#34C759] animate-breathe"></span>
+<span class="text-[11px] text-[#1C1C1E] font-medium">出差中 · 上海</span>
+</div>
+</div>
+</header>
+<!-- Main Content Canvas -->
+<main class="relative z-10 px-4 pt-3.5 space-y-4">
+<!-- 2. Spotlight-Style Natural-Language Command Input -->
+<section class="liquid-glass rounded-[22px] p-3">
+<div class="flex items-center gap-2">
+<div class="relative flex-1 flex items-center">
+<span class="material-symbols-outlined text-[18px] text-[#8E8E93] absolute left-3 pointer-events-none">search</span>
+<input class="w-full rounded-full bg-black/[0.04] border border-white/60 pl-9 pr-3.5 py-2 text-[13px] text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:bg-white/80 focus:border-[#007AFF]/40 focus:ring-2 focus:ring-[#007AFF]/15 transition-all" id="commandInput" placeholder="一句话开启或结束，如：下周一去上海出差" type="text"/>
+</div>
+<button class="shrink-0 px-4 py-2 rounded-full bg-[#007AFF] text-white text-[13px] font-semibold shadow-sm hover:bg-[#0066D6] active:scale-95 transition-all duration-200" id="executeBtn" type="button">
+            执行
+          </button>
+</div>
+<!-- Horizontal Row of Airy iOS-Style Frosted Chips -->
+<div class="flex items-center gap-2 mt-2.5 overflow-x-auto no-scrollbar pb-0.5">
+<button class="shrink-0 px-3 py-1 rounded-full bg-[#007AFF]/10 border border-[#007AFF]/15 text-[#007AFF] text-[12px] font-medium hover:bg-[#007AFF]/15 transition-colors active:scale-95" onclick="fillCommand('今天去上海出差')" type="button">
+            今天去上海出差
+          </button>
+<button class="shrink-0 px-3 py-1 rounded-full bg-white/70 border border-white/80 text-[#3A3A3C] text-[12px] font-medium hover:bg-white transition-colors active:scale-95" onclick="fillCommand('下周一去北京出差')" type="button">
+            下周一去北京出差
+          </button>
+<button class="shrink-0 px-3 py-1 rounded-full bg-white/70 border border-white/80 text-[#3A3A3C] text-[12px] font-medium hover:bg-white transition-colors active:scale-95" onclick="fillCommand('明天去深圳出差3天')" type="button">
+            明天去深圳出差3天
+          </button>
+<button class="shrink-0 px-3 py-1 rounded-full bg-[#FF3B30]/10 border border-[#FF3B30]/15 text-[#FF3B30] text-[12px] font-medium hover:bg-[#FF3B30]/15 transition-colors active:scale-95" onclick="fillCommand('结束行程')" type="button">
+            结束行程
+          </button>
+</div>
+</section>
+<!-- 3. Apple Wallet / Apple Weather Inspired Trip Hero Card -->
+<section class="relative liquid-glass rounded-[24px] p-4 overflow-hidden">
+<!-- Subtle Flight-Route Dotted Arc Watermark -->
+<svg class="absolute -right-6 -top-4 w-48 h-48 text-[#007AFF]/10 pointer-events-none" fill="none" viewbox="0 0 200 200">
+<path d="M 20 160 Q 95 20 185 85" stroke="currentColor" stroke-dasharray="5 5" stroke-width="2"></path>
+<circle cx="20" cy="160" fill="currentColor" r="4"></circle>
+<circle cx="185" cy="85" fill="currentColor" r="4"></circle>
+</svg>
+<!-- Top Row: Destination Info (Left) & Apple Weather Mini Widget + Seal Action (Right) -->
+<div class="relative flex justify-between items-start gap-2">
+<!-- Top-Left -->
+<div class="space-y-1.5">
+<p class="text-[11px] text-[#007AFF] font-semibold tracking-wider uppercase">SHANGHAI · 东方明珠</p>
+<h2 class="text-[24px] text-[#1C1C1E] font-bold tracking-tight leading-none">上海出差</h2>
+<div class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#007AFF]/10 text-[#007AFF] text-[12px] font-medium">
+              出差日期：12月7日 — 12月8日
+            </div>
+<p class="text-[11px] text-[#8E8E93] pt-0.5">
+              进行中 · 自动扫邮(2个邮箱)
+            </p>
+</div>
+<!-- Top-Right: Apple Weather Mini Glass Widget Pill + End/Seal Button -->
+<div class="flex flex-col items-end gap-2 shrink-0">
+<div class="px-2.5 py-1.5 rounded-[14px] bg-white/75 backdrop-blur-md border border-white/80 shadow-sm text-right">
+<div class="flex items-center justify-end gap-1">
+<span class="material-symbols-outlined text-[16px] text-[#007AFF]" data-icon="partly_cloudy_day">partly_cloudy_day</span>
+<span class="text-[12px] text-[#1C1C1E] font-semibold tabular-nums">上海 21° 晴</span>
+</div>
+<p class="text-[10px] text-[#636366] tabular-nums">15°~23° · 湿度52%</p>
+</div>
+<button class="px-3 py-1 rounded-full bg-[#FF3B30]/10 border border-[#FF3B30]/20 text-[#FF3B30] text-[12px] font-medium hover:bg-[#FF3B30]/15 transition-colors active:scale-95" onclick="showToast('已触发行程结束封存确认')" type="button">
+              结束封存
+            </button>
+</div>
+</div>
+<!-- Summary Metric Strip -->
+<div class="mt-4 rounded-[16px] bg-black/[0.03] border border-white/60 p-3.5">
+<div class="flex items-baseline justify-between flex-wrap gap-1">
+<span class="text-[12px] text-[#636366] font-medium">预计报销总额（水单/行程单不重复计入）</span>
+<span class="text-[22px] text-[#1C1C1E] font-bold tabular-nums tracking-tight">¥ 825.32</span>
+</div>
+<p class="text-[11px] text-[#636366] mt-1.5 tabular-nums">
+            过路费 2张 ¥57.00 · 酒店发票 1张 ¥386.32 · 油票 2张 ¥382.00
+          </p>
+</div>
+<!-- 2x2 iOS Action Tile Grid -->
+<div class="grid grid-cols-2 gap-2.5 mt-3.5">
+<button class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-[14px] bg-white/75 border border-white/80 text-[#1C1C1E] text-[13px] font-medium shadow-sm hover:bg-white transition-all active:scale-95" onclick="showToast('选择发票 PDF / 照片')" type="button">
+<span class="material-symbols-outlined text-[18px] text-[#007AFF]" data-icon="upload_file">upload_file</span>
+<span>上传发票 / 照片</span>
+</button>
+<button class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-[14px] bg-white/75 border border-white/80 text-[#1C1C1E] text-[13px] font-medium shadow-sm hover:bg-white transition-all active:scale-95" onclick="showToast('正在同步 2 个绑定邮箱...')" type="button">
+<span class="material-symbols-outlined text-[18px] text-[#007AFF]" data-icon="mark_email_read">mark_email_read</span>
+<span>同步邮箱</span>
+</button>
+<button class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-[14px] bg-white/75 border border-white/80 text-[#1C1C1E] text-[13px] font-medium shadow-sm hover:bg-white transition-all active:scale-95" onclick="showToast('已按时间与地理轨迹排序')" type="button">
+<span class="material-symbols-outlined text-[18px] text-[#007AFF]" data-icon="route">route</span>
+<span>轨迹排序</span>
+</button>
+<button class="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-[14px] bg-white/75 border border-white/80 text-[#1C1C1E] text-[13px] font-medium shadow-sm hover:bg-white transition-all active:scale-95" onclick="showToast('打开原文件预览')" type="button">
+<span class="material-symbols-outlined text-[18px] text-[#007AFF]" data-icon="collections_bookmark">collections_bookmark</span>
+<span>原文件预览</span>
+</button>
+</div>
+<!-- Full-Width Primary CTA Button -->
+<button class="mt-3.5 w-full py-3 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold shadow-md shadow-[#007AFF]/20 flex items-center justify-center gap-1.5 hover:bg-[#0066D6] active:scale-95 transition-all duration-200" onclick="showToast('正在生成原版无损合并 PDF...')" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="bolt">bolt</span>
+<span>生成原版无损合并 PDF</span>
+</button>
+</section>
+<!-- 4. Apple Wallet Stacked-Deck Folded Invoice Section -->
+<section class="pt-1">
+<!-- Section Header Row -->
+<div class="flex items-center justify-between px-1 mb-2.5">
+<h3 class="text-[16px] text-[#1C1C1E] font-semibold tracking-tight">发票轨迹清单 (7)</h3>
+<button class="text-[#007AFF] text-[13px] font-medium hover:opacity-75 transition-opacity active:scale-95" id="toggleDeckTopBtn" onclick="toggleInvoiceDeck()" type="button">
+            展开全部 ▾
+          </button>
+</div>
+<!-- Apple Wallet Layered Card Stack -->
+<div class="relative pb-3.5" id="foldedDeckContainer">
+<!-- Peeking Card Layer 2 (Bottom) -->
+<div class="absolute inset-x-4 bottom-0 h-7 rounded-[20px] bg-white/50 border border-white/70 shadow-sm"></div>
+<!-- Peeking Card Layer 1 (Middle) -->
+<div class="absolute inset-x-2 bottom-1.5 h-7 rounded-[20px] bg-white/65 border border-white/75 shadow-sm"></div>
+<!-- Main Cover Card -->
+<div class="relative liquid-glass rounded-[22px] p-4 space-y-2.5">
+<!-- Top Badge Row -->
+<div class="flex items-center justify-between">
+<span class="px-2.5 py-0.5 rounded-full bg-[#007AFF]/10 text-[#007AFF] text-[11px] font-semibold">
+                报销合集封面 · 共 7 张
+              </span>
+<span class="text-[11px] text-[#8E8E93] tabular-nums">12月7日 — 12月8日</span>
+</div>
+<!-- First Invoice Metadata Row -->
+<div class="flex items-center justify-between gap-2 pt-0.5">
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="w-5 h-5 rounded-full bg-black/[0.06] text-[#1C1C1E] text-[11px] flex items-center justify-center font-semibold">1</span>
+<span class="px-2 py-0.5 rounded-md bg-[#1C1C1E] text-white text-[11px] tabular-nums">12-07 10:28</span>
+<span class="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#3A3A3C] text-[11px] font-medium">过路费</span>
+</div>
+<span class="px-2.5 py-0.5 rounded-full bg-[#34C759]/15 text-[#248A3D] text-[12px] font-semibold tabular-nums">
+                ¥28.00
+              </span>
+</div>
+<!-- Filename -->
+<p class="text-[14px] text-[#1C1C1E] font-medium truncate">
+              沪宁高速通行费电子票据_5d9dd.pdf
+            </p>
+<!-- Subtle Hint -->
+<p class="text-[11px] text-[#8E8E93] leading-relaxed">
+              已折叠其余 6 张票据（含酒店发票+水单、返程过路费、油票置底）
+            </p>
+<!-- Clean Subtle Blue Footer Action -->
+<button class="w-full py-2 rounded-[14px] bg-[#007AFF]/[0.07] text-[#007AFF] text-[12px] font-semibold hover:bg-[#007AFF]/[0.12] transition-colors active:scale-95" onclick="toggleInvoiceDeck()" type="button">
+              展开查看全部 7 张票据 ▾
+            </button>
+</div>
+</div>
+<!-- Expanded List (Hidden by default, toggled via JS) -->
+<div class="hidden space-y-2.5" id="expandedDeckContainer">
+<div class="liquid-glass rounded-[18px] p-3 flex items-center justify-between">
+<div class="min-w-0 pr-2">
+<div class="flex items-center gap-1.5 mb-1">
+<span class="w-5 h-5 rounded-full bg-black/[0.06] text-[#1C1C1E] text-[11px] flex items-center justify-center font-semibold">1</span>
+<span class="px-2 py-0.5 rounded-md bg-[#1C1C1E] text-white text-[11px] tabular-nums">12-07 10:28</span>
+<span class="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#3A3A3C] text-[11px] font-medium">过路费</span>
+</div>
+<p class="text-[13px] text-[#1C1C1E] font-medium truncate">沪宁高速通行费电子票据_5d9dd.pdf</p>
+</div>
+<span class="px-2.5 py-0.5 rounded-full bg-[#34C759]/15 text-[#248A3D] text-[12px] font-semibold tabular-nums shrink-0">¥28.00</span>
+</div>
+<div class="liquid-glass rounded-[18px] p-3 flex items-center justify-between">
+<div class="min-w-0 pr-2">
+<div class="flex items-center gap-1.5 mb-1">
+<span class="w-5 h-5 rounded-full bg-black/[0.06] text-[#1C1C1E] text-[11px] flex items-center justify-center font-semibold">2</span>
+<span class="px-2 py-0.5 rounded-md bg-[#1C1C1E] text-white text-[11px] tabular-nums">12-07 14:15</span>
+<span class="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#3A3A3C] text-[11px] font-medium">酒店发票</span>
+</div>
+<p class="text-[13px] text-[#1C1C1E] font-medium truncate">上海外滩悦榕庄_增值税电子普通发票.pdf</p>
+</div>
+<span class="px-2.5 py-0.5 rounded-full bg-[#34C759]/15 text-[#248A3D] text-[12px] font-semibold tabular-nums shrink-0">¥386.32</span>
+</div>
+<div class="liquid-glass rounded-[18px] p-3 flex items-center justify-between">
+<div class="min-w-0 pr-2">
+<div class="flex items-center gap-1.5 mb-1">
+<span class="w-5 h-5 rounded-full bg-black/[0.06] text-[#1C1C1E] text-[11px] flex items-center justify-center font-semibold">3</span>
+<span class="px-2 py-0.5 rounded-md bg-[#1C1C1E] text-white text-[11px] tabular-nums">12-08 16:40</span>
+<span class="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#3A3A3C] text-[11px] font-medium">过路费</span>
+</div>
+<p class="text-[13px] text-[#1C1C1E] font-medium truncate">沪宁高速返程通行费电子票据_8a21c.pdf</p>
+</div>
+<span class="px-2.5 py-0.5 rounded-full bg-[#34C759]/15 text-[#248A3D] text-[12px] font-semibold tabular-nums shrink-0">¥29.00</span>
+</div>
+<button class="w-full py-2 rounded-[14px] bg-[#007AFF]/[0.07] text-[#007AFF] text-[12px] font-semibold hover:bg-[#007AFF]/[0.12] transition-colors active:scale-95" onclick="toggleInvoiceDeck()" type="button">
+            收起票据清单 ▴
+          </button>
+</div>
+</section>
+</main>
+<!-- 5. iOS 26 Floating Liquid Glass Tab Bar -->
+<nav class="fixed bottom-6 left-0 right-0 z-50 max-w-[358px] mx-auto rounded-full liquid-glass px-2 py-1.5 flex justify-around items-center">
+<!-- Active Tab -->
+<button class="flex flex-col items-center justify-center bg-[#007AFF]/12 text-[#007AFF] rounded-full px-5 py-1.5 transition-all active:scale-95" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="flight_takeoff">flight_takeoff</span>
+<span class="text-[11px] font-semibold mt-0.5">出差行程</span>
+</button>
+<!-- Inactive Tab 1 -->
+<button class="flex flex-col items-center justify-center text-[#636366] hover:text-[#1C1C1E] rounded-full px-5 py-1.5 transition-all active:scale-95" onclick="showToast('查看已封存行程')" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="inventory_2">inventory_2</span>
+<span class="text-[11px] font-medium mt-0.5">已封存</span>
+</button>
+<!-- Inactive Tab 2 -->
+<button class="flex flex-col items-center justify-center text-[#636366] hover:text-[#1C1C1E] rounded-full px-5 py-1.5 transition-all active:scale-95" onclick="showToast('打开邮箱与系统设置')" type="button">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+<span class="text-[11px] font-medium mt-0.5">邮箱/设置</span>
+</button>
+</nav>
+<!-- iOS Home Indicator -->
+<div class="fixed bottom-1.5 left-1/2 -translate-x-1/2 z-50 w-32 h-1 rounded-full bg-[#1C1C1E]/25 pointer-events-none"></div>
+<!-- Lightweight Toast Feedback -->
+<div class="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1C1C1E]/85 backdrop-blur-md text-white text-[12px] font-medium shadow-lg opacity-0 pointer-events-none transition-opacity duration-300" id="toast">
+      操作成功
+    </div>
+</div>
+<script>
+    function fillCommand(text) {
+      const input = document.getElementById('commandInput');
+      input.value = text;
+      input.focus();
+    }
+
+    document.getElementById('executeBtn').addEventListener('click', () => {
+      const val = document.getElementById('commandInput').value.trim();
+      if (!val) {
+        showToast('请输入或选择一条行程指令');
+      } else {
+        showToast('已识别指令：' + val);
+      }
+    });
+
+    function toggleInvoiceDeck() {
+      const folded = document.getElementById('foldedDeckContainer');
+      const expanded = document.getElementById('expandedDeckContainer');
+      const topBtn = document.getElementById('toggleDeckTopBtn');
+      const isHidden = expanded.classList.contains('hidden');
+
+      if (isHidden) {
+        folded.classList.add('hidden');
+        expanded.classList.remove('hidden');
+        topBtn.textContent = '收起全部 ▴';
+      } else {
+        expanded.classList.add('hidden');
+        folded.classList.remove('hidden');
+        topBtn.textContent = '展开全部 ▾';
+      }
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0');
+      }, 2200);
+    }
+  </script>
+</body></html>

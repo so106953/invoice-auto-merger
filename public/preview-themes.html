@@ -3,545 +3,565 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>出差发票助手 · UI 视觉方案预览（亮色 · 文艺 · 灵动）</title>
+  <title>出差发票助手 · 4 套高定 UI 主题交互预览（v28 全功能版）</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-      background: #f3f5f8;
-      color: #1e293b;
+      background: #f1f4f9;
+      color: #0f172a;
       min-height: 100vh;
-      padding: 28px 16px 56px;
+      padding: 26px 18px 60px;
     }
-    .page-head {
-      max-width: 1280px;
+    .top-bar {
+      max-width: 1620px;
       margin: 0 auto 24px;
       text-align: center;
     }
-    .page-head h1 {
+    .top-bar h1 {
       font-family: "Noto Serif SC", serif;
-      font-size: 24px;
+      font-size: 25px;
+      font-weight: 700;
       color: #0f172a;
       margin-bottom: 6px;
     }
-    .page-head p {
+    .top-bar p {
       font-size: 13px;
       color: #64748b;
+      margin-bottom: 14px;
     }
-    .mobile-switcher {
-      display: none;
+    .ctrl-strip {
+      display: inline-flex;
+      flex-wrap: wrap;
       justify-content: center;
       gap: 8px;
-      margin: 16px auto 20px;
-      flex-wrap: wrap;
-    }
-    .sw-btn {
-      border: 1px solid #cbd5e1;
-      background: #fff;
-      color: #334155;
-      padding: 8px 14px;
+      background: rgba(255,255,255,0.85);
+      border: 1px solid #dde6f0;
+      padding: 6px 10px;
       border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
+      box-shadow: 0 6px 18px rgba(15,23,42,0.06);
+    }
+    .ctrl-btn {
+      border: none;
+      background: transparent;
+      color: #475569;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
       cursor: pointer;
       transition: all 0.2s ease;
     }
-    .sw-btn.active {
+    .ctrl-btn.active {
       background: #0f172a;
       color: #fff;
-      border-color: #0f172a;
-      transform: translateY(-1px);
-      box-shadow: 0 6px 16px rgba(15,23,42,0.16);
+      box-shadow: 0 4px 12px rgba(15,23,42,0.18);
     }
+
     .grid {
-      max-width: 1280px;
+      max-width: 1640px;
       margin: 0 auto;
       display: grid;
-      grid-template-columns: repeat(3, minmax(340px, 390px));
+      grid-template-columns: repeat(4, minmax(330px, 382px));
       justify-content: center;
-      gap: 32px;
+      gap: 26px;
     }
-    .col { display: flex; flex-direction: column; gap: 12px; align-items: center; }
-    .cap { width: 100%; padding: 0 6px; }
-    .cap-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-    .cap-tag {
-      font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+    @media (max-width: 1480px) {
+      .grid { grid-template-columns: repeat(2, minmax(340px, 390px)); }
     }
-    .cap-title { font-family: "Noto Serif SC", serif; font-size: 17px; font-weight: 700; }
-    .cap-sub { font-size: 12px; color: #64748b; line-height: 1.5; }
+    @media (max-width: 780px) {
+      .grid { grid-template-columns: minmax(320px, 390px); }
+    }
+
+    .col { display: flex; flex-direction: column; gap: 11px; align-items: center; }
+    .cap { width: 100%; padding: 0 4px; }
+    .cap-row { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+    .cap-tag { font-size: 11px; font-weight: 800; padding: 3px 10px; border-radius: 999px; }
+    .cap-name { font-family: "Noto Serif SC", serif; font-size: 17px; font-weight: 700; }
+    .cap-desc { font-size: 12px; color: #64748b; line-height: 1.45; }
 
     /* Phone Shell */
     .phone {
       position: relative;
       width: 100%;
-      max-width: 390px;
-      height: 820px;
+      height: 826px;
       border-radius: 40px;
       overflow: hidden;
-      border: 5px solid rgba(255,255,255,0.92);
-      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.13);
+      border: 5px solid rgba(255,255,255,0.94);
+      box-shadow: 0 24px 56px rgba(15, 23, 42, 0.14);
       display: flex;
       flex-direction: column;
     }
-    /* Animated ambient watercolor orbs */
     .orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(56px);
-      pointer-events: none;
-      animation: floatOrb 9s ease-in-out infinite alternate;
+      position: absolute; border-radius: 50%; filter: blur(58px); pointer-events: none;
+      animation: orbFloat 10s ease-in-out infinite alternate;
     }
     .orb-1 { width: 240px; height: 240px; top: -60px; right: -50px; }
-    .orb-2 { width: 230px; height: 230px; top: 300px; left: -80px; animation-delay: -3.5s; }
-    .orb-3 { width: 190px; height: 190px; bottom: 40px; right: -40px; animation-delay: -6s; }
-    @keyframes floatOrb {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(-14px, 18px) scale(1.08); }
+    .orb-2 { width: 230px; height: 230px; top: 38%; left: -80px; animation-delay: -3.5s; }
+    .orb-3 { width: 190px; height: 190px; bottom: 50px; right: -45px; animation-delay: -6.5s; }
+    @keyframes orbFloat {
+      from { transform: translate(0, 0) scale(1); }
+      to { transform: translate(-14px, 18px) scale(1.08); }
+    }
+
+    .skyline-bg {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;
     }
 
     .screen {
-      position: relative;
-      z-index: 2;
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px 16px 92px;
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
+      position: relative; z-index: 2; flex: 1; overflow-y: auto;
+      padding: 13px 14px 86px; display: flex; flex-direction: column; gap: 10px;
       scrollbar-width: none;
     }
     .screen::-webkit-scrollbar { display: none; }
 
-    .sb {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 0 8px 2px; font-size: 12px; font-weight: 700; opacity: 0.78;
-    }
-    .app-head {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .logo {
-      width: 38px; height: 38px; border-radius: 12px;
-      display: flex; align-items: center; justify-content: center;
-      color: #fff; box-shadow: 0 8px 18px rgba(0,0,0,0.12);
-      transition: transform 0.25s cubic-bezier(.34,1.56,.64,1);
-    }
-    .logo:hover { transform: rotate(-6deg) scale(1.06); }
-    .app-title { font-size: 17px; font-weight: 700; line-height: 1.2; }
-    .app-sub { font-size: 10.5px; opacity: 0.72; margin-top: 2px; }
-    .status-pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 11px; border-radius: 999px; font-size: 11px; font-weight: 700;
-    }
-    .pulse-dot {
-      width: 7px; height: 7px; border-radius: 50%;
-      animation: pulse 2s ease-in-out infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.45); opacity: 0.55; }
-    }
+    .sb { display: flex; justify-content: space-between; padding: 0 8px 2px; font-size: 11.5px; font-weight: 700; opacity: 0.72; }
 
-    .hero-card {
-      padding: 14px;
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+    /* Header */
+    .app-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .brand { display: flex; align-items: center; gap: 9px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 11px; color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 8px 18px rgba(0,0,0,0.12);
+    }
+    .app-title { font-size: 16px; font-weight: 800; line-height: 1.2; }
+    .app-sub { font-size: 10px; opacity: 0.68; margin-top: 1px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .pulse-dot { width: 6.5px; height: 6.5px; border-radius: 50%; animation: pDot 2s ease-in-out infinite; }
+    @keyframes pDot { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.5; } }
+
+    /* Hero Card */
+    .hero {
+      position: relative; overflow: hidden; padding: 13px;
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
       display: flex; flex-direction: column; gap: 10px;
-      transition: transform 0.25s ease, box-shadow 0.25s ease;
     }
-    .hero-top { display: flex; justify-content: space-between; align-items: center; }
-    .trip-name { font-size: 19px; font-weight: 700; }
-    .trip-meta { font-size: 11px; opacity: 0.72; margin-top: 2px; }
+    .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .eyebrow { font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; opacity: 0.76; margin-bottom: 2px; }
+    .trip-name { font-size: 19px; font-weight: 800; line-height: 1.2; }
+    .date-pill-hero {
+      display: inline-flex; align-items: center; gap: 4px; margin-top: 5px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+
+    /* Animated Weather Pill */
+    .weather-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px 4px 6px; border-radius: 999px;
+      box-shadow: 0 5px 14px rgba(15,23,42,0.08);
+      backdrop-filter: blur(10px);
+    }
+    .w-svg { width: 22px; height: 22px; flex-shrink: 0; }
+    .w-col { display: flex; flex-direction: column; line-height: 1.15; }
+    .w-main { font-size: 11px; font-weight: 800; }
+    .w-sub { font-size: 9px; font-weight: 600; opacity: 0.72; }
+    .w-rays { transform-origin: 14px 14px; animation: spin 14s linear infinite; }
+    .w-cloud { animation: drift 4s ease-in-out infinite alternate; }
+    .w-drop { animation: rain 1.1s linear infinite; }
+    .w-drop.d2 { animation-delay: 0.35s; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes drift { from { transform: translateX(-1.5px); } to { transform: translateX(1.5px); } }
+    @keyframes rain { 0% { transform: translate(0, -1px); opacity: 0; } 35% { opacity: 1; } 100% { transform: translate(-2px, 4px); opacity: 0; } }
+
     .end-btn {
-      font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
-      background: rgba(254,242,242,0.92); color: #dc2626; border: 1px solid #fecaca;
-      cursor: pointer; transition: transform 0.15s ease;
+      font-size: 10.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px;
+      background: rgba(255,241,242,0.92); color: #e11d48; border: 1px solid #fecdd3;
     }
-    .end-btn:active { transform: scale(0.95); }
 
     .sum-box {
+      padding: 9px 11px; border-radius: 13px;
       display: flex; justify-content: space-between; align-items: center;
-      padding: 10px 12px; border-radius: 13px;
     }
-    .sum-label { font-size: 10px; opacity: 0.72; }
-    .sum-num { font-size: 19px; font-weight: 700; margin-top: 1px; letter-spacing: -0.3px; }
-    .sum-ok {
-      font-size: 10.5px; font-weight: 600; padding: 4px 9px; border-radius: 8px;
-      background: rgba(255,255,255,0.88);
-    }
+    .sum-l { font-size: 10px; opacity: 0.72; }
+    .sum-v { font-size: 17px; font-weight: 800; margin-top: 1px; }
+    .sum-ok { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 8px; background: rgba(255,255,255,0.88); }
 
-    .act-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .act-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .act-btn {
-      display: flex; align-items: center; justify-content: center; gap: 5px;
-      padding: 9px 8px; border-radius: 11px; font-size: 11.5px; font-weight: 600;
-      cursor: pointer; transition: all 0.2s cubic-bezier(.34,1.56,.64,1);
+      padding: 8px 6px; border-radius: 11px; font-size: 11px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+      cursor: pointer; transition: transform 0.18s cubic-bezier(.34,1.56,.64,1);
     }
-    .act-btn:hover { transform: translateY(-1.5px); }
-    .act-btn:active { transform: scale(0.96); }
-
+    .act-btn:active { transform: scale(0.95); }
     .cta-btn {
-      display: flex; align-items: center; justify-content: center; gap: 7px;
-      padding: 12px; border-radius: 14px; border: none; color: #fff;
-      font-size: 13px; font-weight: 700; cursor: pointer;
-      transition: all 0.22s cubic-bezier(.34,1.56,.64,1);
+      padding: 11px; border-radius: 13px; border: none; color: #fff;
+      font-size: 12.5px; font-weight: 800; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.2s cubic-bezier(.34,1.56,.64,1);
     }
-    .cta-btn:hover { transform: translateY(-2px); filter: brightness(1.04); }
-    .cta-btn:active { transform: scale(0.97); }
+    .cta-btn:active { transform: scale(0.96); }
 
-    .list-head {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 2px 4px;
-    }
-    .list-title { font-size: 13px; font-weight: 700; }
-    .list-tip { font-size: 10.5px; opacity: 0.68; }
+    /* Stacked Cover Card (Folded Mode) */
+    .list-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px; }
+    .list-title { font-size: 12.5px; font-weight: 800; }
+    .fold-pill { font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; cursor: pointer; border: none; }
 
-    .day-div {
-      padding: 6px 11px; border-radius: 10px; font-size: 10.5px; font-weight: 700;
+    .stack-wrap { position: relative; padding-bottom: 14px; }
+    .stack-wrap::before, .stack-wrap::after {
+      content: ""; position: absolute; height: 15px; border-radius: 0 0 13px 13px; pointer-events: none;
     }
+    .stack-wrap::after { left: 10px; right: 10px; bottom: 6px; opacity: 0.78; }
+    .stack-wrap::before { left: 20px; right: 20px; bottom: 0; opacity: 0.56; }
 
-    .inv-card {
-      padding: 10px 12px;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      display: flex; flex-direction: column; gap: 7px;
-      transition: transform 0.22s cubic-bezier(.34,1.56,.64,1), box-shadow 0.22s ease;
-      cursor: pointer;
+    .cover-card {
+      position: relative; z-index: 2; padding: 12px;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
     }
-    .inv-card:hover { transform: translateY(-2px); }
-    .inv-card.aux { margin-left: 14px; }
-    .inv-r1 { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .inv-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .grip {
-      width: 22px; height: 20px; border-radius: 6px;
-      display: inline-flex; align-items: center; justify-content: center;
-      font-size: 11px; font-weight: 700; opacity: 0.72;
-    }
-    .dt-pill {
-      padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 600; color: #fff;
-    }
-    .cat-pill {
-      padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 600;
-    }
-    .amt-pill {
-      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
-    }
-    .inv-r2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .inv-name { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mini-row { display: flex; gap: 5px; flex-shrink: 0; }
-    .mini {
-      width: 25px; height: 25px; border-radius: 7px; border: none;
-      display: inline-flex; align-items: center; justify-content: center;
-      cursor: pointer; transition: transform 0.15s ease;
-    }
-    .mini:active { transform: scale(0.9); }
-
-    .fuel-div {
-      padding: 7px 11px; border-radius: 10px; font-size: 10.5px; font-weight: 700;
+    .cover-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
+    .cover-tag { font-size: 10px; font-weight: 800; padding: 2.5px 8px; border-radius: 999px; }
+    .cover-dt { font-size: 11px; font-weight: 700; opacity: 0.8; }
+    .meta-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 5px; }
+    .idx { width: 20px; height: 20px; border-radius: 6px; font-size: 10.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+    .dt-b { padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 700; color: #fff; }
+    .cat-b { padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 700; }
+    .amt-b { padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; }
+    .fn { font-size: 11.5px; font-weight: 600; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fold-hint { font-size: 10.5px; opacity: 0.7; }
+    .expand-bar {
+      margin-top: 9px; width: 100%; padding: 8px; border-radius: 10px;
+      font-size: 11.5px; font-weight: 700; cursor: pointer;
     }
 
-    /* Bottom Nav */
+    .expanded-list { display: flex; flex-direction: column; gap: 7px; }
+    .mini-card { padding: 9px 11px; border-radius: 13px; backdrop-filter: blur(12px); }
+
+    /* Floating Tabbar */
     .tabbar {
-      position: absolute; z-index: 5;
-      display: flex; justify-content: space-around; align-items: center;
-      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-    }
-    .tabbar.floating {
-      left: 18px; right: 18px; bottom: 14px; height: 58px; border-radius: 29px;
-      background: rgba(255,255,255,0.88);
-      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
-    }
-    .tabbar.full {
-      left: 0; right: 0; bottom: 0; height: 64px;
-      background: rgba(255,253,249,0.94);
+      position: absolute; z-index: 6; left: 14px; right: 14px; bottom: 12px; height: 56px;
+      border-radius: 28px; display: grid; grid-template-columns: repeat(3, 1fr); align-items: center;
+      padding: 4px; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
     }
     .tab {
       display: flex; flex-direction: column; align-items: center; gap: 2px;
-      font-size: 10.5px; font-weight: 600; cursor: pointer;
-      transition: transform 0.18s ease;
+      font-size: 10px; font-weight: 700; padding: 5px 0; border-radius: 22px;
     }
-    .tab:active { transform: scale(0.92); }
 
-    /* ================= 方案 A：晨雾青瓷 · 玻璃水彩 ================= */
-    .theme-a { background: linear-gradient(165deg, #eaf7f4 0%, #f6fbfa 52%, #edf3fb 100%); color: #13312d; }
-    .theme-a .orb-1 { background: rgba(94, 219, 198, 0.42); }
-    .theme-a .orb-2 { background: rgba(147, 197, 253, 0.34); }
-    .theme-a .orb-3 { background: rgba(167, 243, 208, 0.32); }
-    .theme-a .app-title, .theme-a .trip-name, .theme-a .list-title { font-family: "Noto Serif SC", serif; }
-    .theme-a .logo { background: linear-gradient(135deg, #168a7b, #2eb6a6); }
-    .theme-a .status-pill { background: #dff4f0; color: #0f6b5f; border: 1px solid rgba(22,138,123,0.18); }
-    .theme-a .pulse-dot { background: #168a7b; }
-    .theme-a .hero-card { background: rgba(255,255,255,0.82); border: 1px solid rgba(203,232,226,0.9); border-radius: 20px; box-shadow: 0 10px 28px rgba(22,138,123,0.08); }
-    .theme-a .sum-box { background: rgba(235,247,244,0.85); }
-    .theme-a .sum-num, .theme-a .sum-ok { color: #0f6b5f; }
-    .theme-a .act-btn { background: rgba(242,249,248,0.9); border: 1px solid #d5ebe6; color: #16403a; }
-    .theme-a .cta-btn { background: linear-gradient(135deg, #168a7b, #26a69a); box-shadow: 0 10px 22px rgba(22,138,123,0.28); }
-    .theme-a .day-div { background: rgba(223,244,240,0.85); color: #0f6b5f; }
-    .theme-a .inv-card { background: rgba(255,255,255,0.86); border: 1px solid #d8ece8; border-radius: 16px; box-shadow: 0 6px 16px rgba(15,107,95,0.05); }
-    .theme-a .inv-card.aux { border-left: 3px solid #26a69a; background: rgba(255,255,255,0.72); }
-    .theme-a .grip, .theme-a .mini { background: #eef7f5; color: #3d6b64; }
-    .theme-a .dt-pill { background: #1e453e; }
-    .theme-a .cat-pill { background: #e3f4f0; color: #0f6b5f; }
-    .theme-a .amt-pill { background: #dcfce7; color: #15803d; }
-    .theme-a .fuel-div { background: #fef3c7; border: 1px solid #fde68a; color: #b45309; }
-    .theme-a .tabbar { border: 1px solid rgba(203,232,226,0.9); }
-    .theme-a .tab.active { color: #168a7b; }
-    .theme-a .tab { color: #64827d; }
+    /* ================= 主题 1：晴空微风 (Sky Breeze) ================= */
+    .t1 { background: linear-gradient(160deg, #ebf5ff 0%, #f4fbfa 52%, #fbf3f8 100%); color: #0f2537; }
+    .t1 .orb-1 { background: rgba(125,211,252,0.45); }
+    .t1 .orb-2 { background: rgba(167,243,208,0.42); }
+    .t1 .orb-3 { background: rgba(244,184,224,0.32); }
+    .t1 .skyline-bg { color: #0c4a6e; fill: #0c4a6e; }
+    .t1 .logo, .t1 .cta-btn { background: linear-gradient(135deg, #0ea5e9, #10b981); }
+    .t1 .cta-btn { box-shadow: 0 9px 22px rgba(14,165,233,0.3); }
+    .t1 .status-pill { background: linear-gradient(135deg, #e0f2fe, #d1fae5); color: #0369a1; border: 1px solid rgba(14,165,233,0.22); }
+    .t1 .pulse-dot { background: #10b981; }
+    .t1 .hero { background: rgba(255,255,255,0.86); border: 1px solid #d6e9fa; border-radius: 20px; box-shadow: 0 10px 28px rgba(14,165,233,0.09); }
+    .t1 .eyebrow { color: #0284c7; }
+    .t1 .date-pill-hero { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+    .t1 .weather-pill { background: linear-gradient(135deg, rgba(224,242,254,0.92), rgba(254,249,195,0.72)); border: 1px solid #bae6fd; color: #0c4a6e; }
+    .t1 .sum-box { background: linear-gradient(135deg, rgba(224,242,254,0.7), rgba(209,250,229,0.68)); border: 1px solid #bae6fd; }
+    .t1 .sum-v { color: #0369a1; }
+    .t1 .sum-ok { color: #059669; }
+    .t1 .act-btn { background: rgba(240,248,255,0.9); border: 1px solid #d4e8fa; color: #0f3a5c; }
+    .t1 .fold-pill { background: linear-gradient(135deg, #e0f2fe, #d1fae5); color: #0369a1; }
+    .t1 .stack-wrap::before, .t1 .stack-wrap::after { background: #fff; border: 1px solid #d5e8f8; }
+    .t1 .cover-card, .t1 .mini-card { background: rgba(255,255,255,0.92); border: 1px solid #cde5fb; border-radius: 17px; box-shadow: 0 8px 22px rgba(14,165,233,0.08); }
+    .t1 .cover-tag, .t1 .idx, .t1 .cat-b { background: #e0f2fe; color: #0369a1; }
+    .t1 .dt-b { background: #0f3d5e; }
+    .t1 .amt-b { background: #d1fae5; color: #047857; }
+    .t1 .expand-bar { background: rgba(224,242,254,0.58); border: 1px dashed rgba(14,165,233,0.45); color: #0369a1; }
+    .t1 .tabbar { background: rgba(255,255,255,0.88); border: 1px solid #d6e9fa; box-shadow: 0 10px 28px rgba(14,165,233,0.14); }
+    .t1 .tab { color: #647f96; }
+    .t1 .tab.active { color: #0284c7; background: rgba(224,242,254,0.75); }
 
-    /* ================= 方案 B：暖阳手账 · 纸墨旅途 ================= */
-    .theme-b { background: linear-gradient(165deg, #fcf9f2 0%, #f7f2e7 55%, #f2ece0 100%); color: #2c241e; }
-    .theme-b .orb-1 { background: rgba(253, 217, 160, 0.44); }
-    .theme-b .orb-2 { background: rgba(196, 224, 203, 0.42); }
-    .theme-b .orb-3 { background: rgba(244, 198, 178, 0.32); }
-    .theme-b .app-title, .theme-b .trip-name, .theme-b .list-title { font-family: "Noto Serif SC", serif; }
-    .theme-b .logo { background: linear-gradient(135deg, #2d6a4f, #40916c); }
-    .theme-b .status-pill { background: #e8f3ec; color: #23533d; border: 1px dashed rgba(45,106,79,0.35); }
-    .theme-b .pulse-dot { background: #2d6a4f; }
-    .theme-b .hero-card { background: rgba(255,253,248,0.94); border: 1px solid #e6dccb; border-radius: 16px; box-shadow: 0 8px 24px rgba(107,84,56,0.08); }
-    .theme-b .sum-box { background: #f5efe3; border: 1px dashed #dfd3be; }
-    .theme-b .sum-num, .theme-b .sum-ok { color: #23533d; }
-    .theme-b .act-btn { background: #f7f2e7; border: 1px solid #e5dac7; color: #3a3027; }
-    .theme-b .cta-btn { background: linear-gradient(135deg, #2d6a4f, #40916c); box-shadow: 0 10px 22px rgba(45,106,79,0.24); }
-    .theme-b .day-div { background: #ebe4d5; color: #4a3d31; }
-    .theme-b .inv-card { background: rgba(255,253,249,0.95); border: 1px solid #e7decb; border-radius: 14px; box-shadow: 0 4px 12px rgba(92,72,48,0.05); }
-    .theme-b .inv-card.aux { border-left: 3px solid #c86d51; background: rgba(255,252,246,0.82); }
-    .theme-b .grip, .theme-b .mini { background: #f3ece0; color: #6e6052; }
-    .theme-b .dt-pill { background: #3d3228; }
-    .theme-b .cat-pill { background: #e8f3ec; color: #23533d; }
-    .theme-b .amt-pill { background: #e6f4ea; color: #1e5631; }
-    .theme-b .fuel-div { background: #fceee7; border: 1px solid #f0c5b2; color: #a64b2a; }
-    .theme-b .tabbar { border-top: 1px solid #e6dccb; }
-    .theme-b .tab.active { color: #2d6a4f; }
-    .theme-b .tab { color: #8c7d6e; }
+    /* ================= 主题 2：晨雾青瓷 (Morning Celadon) ================= */
+    .t2 { background: linear-gradient(165deg, #e8f6f3 0%, #f5fbf9 54%, #eef5f2 100%); color: #13312d; }
+    .t2 .app-title, .t2 .trip-name, .t2 .list-title { font-family: "Noto Serif SC", serif; }
+    .t2 .orb-1 { background: rgba(94,219,198,0.42); }
+    .t2 .orb-2 { background: rgba(167,243,208,0.38); }
+    .t2 .orb-3 { background: rgba(186,230,253,0.34); }
+    .t2 .skyline-bg { color: #115e59; fill: #115e59; }
+    .t2 .logo, .t2 .cta-btn { background: linear-gradient(135deg, #0f766e, #2dd4bf); }
+    .t2 .cta-btn { box-shadow: 0 9px 22px rgba(15,118,110,0.28); }
+    .t2 .status-pill { background: #dcf4ef; color: #0f6b5f; border: 1px solid rgba(15,118,110,0.2); }
+    .t2 .pulse-dot { background: #0f766e; }
+    .t2 .hero { background: rgba(255,255,255,0.84); border: 1px solid #cde9e3; border-radius: 20px; box-shadow: 0 10px 28px rgba(15,118,110,0.08); }
+    .t2 .eyebrow { color: #0f766e; }
+    .t2 .date-pill-hero { background: #dff4f0; color: #0f6b5f; border: 1px solid #bfe6de; }
+    .t2 .weather-pill { background: linear-gradient(135deg, rgba(223,244,240,0.92), rgba(255,255,255,0.92)); border: 1px solid #bfe6de; color: #115e59; }
+    .t2 .sum-box { background: rgba(232,247,244,0.86); border: 1px solid #cde9e3; }
+    .t2 .sum-v, .t2 .sum-ok { color: #0f6b5f; }
+    .t2 .act-btn { background: rgba(242,250,248,0.92); border: 1px solid #d0ebe5; color: #15403a; }
+    .t2 .fold-pill { background: #dff4f0; color: #0f6b5f; }
+    .t2 .stack-wrap::before, .t2 .stack-wrap::after { background: #fff; border: 1px solid #d0ebe5; }
+    .t2 .cover-card, .t2 .mini-card { background: rgba(255,255,255,0.9); border: 1px solid #cde9e3; border-radius: 17px; box-shadow: 0 8px 20px rgba(15,118,110,0.07); }
+    .t2 .cover-tag, .t2 .idx, .t2 .cat-b { background: #dff4f0; color: #0f6b5f; }
+    .t2 .dt-b { background: #1a4741; }
+    .t2 .amt-b { background: #dcfce7; color: #15803d; }
+    .t2 .expand-bar { background: rgba(223,244,240,0.62); border: 1px dashed rgba(15,118,110,0.42); color: #0f6b5f; }
+    .t2 .tabbar { background: rgba(255,255,255,0.88); border: 1px solid #cde9e3; box-shadow: 0 10px 28px rgba(15,118,110,0.12); }
+    .t2 .tab { color: #5c7d78; }
+    .t2 .tab.active { color: #0f766e; background: rgba(223,244,240,0.82); }
 
-    /* ================= 方案 C：晴空微风 · 灵动流体 ================= */
-    .theme-c { background: linear-gradient(160deg, #ebf5ff 0%, #f4fbfa 50%, #fbf3f8 100%); color: #0f2537; }
-    .theme-c .orb-1 { background: rgba(125, 211, 252, 0.45); }
-    .theme-c .orb-2 { background: rgba(167, 243, 208, 0.42); }
-    .theme-c .orb-3 { background: rgba(244, 184, 224, 0.34); }
-    .theme-c .logo { background: linear-gradient(135deg, #0ea5e9, #10b981); }
-    .theme-c .status-pill { background: #e0f2fe; color: #0369a1; border: 1px solid rgba(14,165,233,0.22); }
-    .theme-c .pulse-dot { background: #0ea5e9; }
-    .theme-c .hero-card { background: rgba(255,255,255,0.86); border: 1px solid rgba(214,233,250,0.95); border-radius: 22px; box-shadow: 0 12px 32px rgba(14,165,233,0.1); }
-    .theme-c .sum-box { background: linear-gradient(135deg, rgba(224,242,254,0.65), rgba(209,250,229,0.65)); }
-    .theme-c .sum-num { color: #0369a1; }
-    .theme-c .sum-ok { color: #059669; }
-    .theme-c .act-btn { background: rgba(240,248,255,0.92); border: 1px solid #d7eafb; color: #0f3a5c; }
-    .theme-c .cta-btn { background: linear-gradient(135deg, #0ea5e9, #10b981); box-shadow: 0 10px 24px rgba(14,165,233,0.3); }
-    .theme-c .day-div { background: rgba(224,242,254,0.85); color: #0369a1; }
-    .theme-c .inv-card { background: rgba(255,255,255,0.9); border: 1px solid #ddecf9; border-radius: 18px; box-shadow: 0 6px 18px rgba(14,165,233,0.06); }
-    .theme-c .inv-card.aux { border-left: 3px solid #38bdf8; background: rgba(255,255,255,0.75); }
-    .theme-c .grip, .theme-c .mini { background: #eff7ff; color: #3b6d96; }
-    .theme-c .dt-pill { background: #0f3d5e; }
-    .theme-c .cat-pill { background: #e0f2fe; color: #0369a1; }
-    .theme-c .amt-pill { background: #d1fae5; color: #047857; }
-    .theme-c .fuel-div { background: #fff3e0; border: 1px solid #ffcc80; color: #c2410c; }
-    .theme-c .tabbar { border: 1px solid rgba(214,233,250,0.95); }
-    .theme-c .tab.active { color: #0284c7; }
-    .theme-c .tab { color: #647f96; }
+    /* ================= 主题 3：暖阳手账 (Sunlit Journal) ================= */
+    .t3 { background: linear-gradient(165deg, #fcf9f2 0%, #f7f2e7 55%, #f3ece0 100%); color: #2c241e; }
+    .t3 .app-title, .t3 .trip-name, .t3 .list-title { font-family: "Noto Serif SC", serif; }
+    .t3 .orb-1 { background: rgba(253,217,160,0.46); }
+    .t3 .orb-2 { background: rgba(196,224,203,0.42); }
+    .t3 .orb-3 { background: rgba(244,198,178,0.34); }
+    .t3 .skyline-bg { color: #5c4938; fill: #5c4938; }
+    .t3 .logo, .t3 .cta-btn { background: linear-gradient(135deg, #2d6a4f, #52b788); }
+    .t3 .cta-btn { box-shadow: 0 9px 22px rgba(45,106,79,0.25); }
+    .t3 .status-pill { background: #e8f3ec; color: #23533d; border: 1px dashed rgba(45,106,79,0.38); }
+    .t3 .pulse-dot { background: #2d6a4f; }
+    .t3 .hero { background: rgba(255,253,248,0.94); border: 1px solid #e6dccb; border-radius: 18px; box-shadow: 0 8px 24px rgba(107,84,56,0.08); }
+    .t3 .eyebrow { color: #9c5a3c; }
+    .t3 .date-pill-hero { background: #f3eadb; color: #6e472b; border: 1px solid #e5d6be; }
+    .t3 .weather-pill { background: linear-gradient(135deg, rgba(254,249,195,0.85), rgba(255,253,248,0.95)); border: 1px solid #eadbc2; color: #6e472b; }
+    .t3 .sum-box { background: #f6f0e4; border: 1px dashed #dfd2bc; }
+    .t3 .sum-v, .t3 .sum-ok { color: #23533d; }
+    .t3 .act-btn { background: #f8f3e8; border: 1px solid #e5dac7; color: #3a3027; }
+    .t3 .fold-pill { background: #ebe4d5; color: #4a3d31; }
+    .t3 .stack-wrap::before, .t3 .stack-wrap::after { background: #fffdf8; border: 1px solid #e5dac7; }
+    .t3 .cover-card, .t3 .mini-card { background: rgba(255,253,249,0.96); border: 1px solid #e6dccb; border-radius: 15px; box-shadow: 0 6px 18px rgba(92,72,48,0.06); }
+    .t3 .cover-tag, .t3 .idx, .t3 .cat-b { background: #e8f3ec; color: #23533d; }
+    .t3 .dt-b { background: #3d3228; }
+    .t3 .amt-b { background: #e6f4ea; color: #1e5631; }
+    .t3 .expand-bar { background: rgba(235,228,213,0.62); border: 1px dashed #c7b69b; color: #5c4938; }
+    .t3 .tabbar { background: rgba(255,253,248,0.92); border: 1px solid #e6dccb; box-shadow: 0 10px 26px rgba(92,72,48,0.12); }
+    .t3 .tab { color: #8c7d6e; }
+    .t3 .tab.active { color: #2d6a4f; background: #e8f3ec; }
 
-    @media (max-width: 1120px) {
-      .grid { grid-template-columns: 1fr; }
-      .mobile-switcher { display: flex; }
-      .col { display: none; }
-      .col.mobile-show { display: flex; }
-    }
+    /* ================= 主题 4：樱雪浮光 (Sakura Mist) ================= */
+    .t4 { background: linear-gradient(160deg, #f8f4ff 0%, #fcf6fa 52%, #eef6ff 100%); color: #1f1d36; }
+    .t4 .orb-1 { background: rgba(216,180,254,0.42); }
+    .t4 .orb-2 { background: rgba(251,207,232,0.44); }
+    .t4 .orb-3 { background: rgba(147,197,253,0.38); }
+    .t4 .skyline-bg { color: #4c1d95; fill: #4c1d95; }
+    .t4 .logo, .t4 .cta-btn { background: linear-gradient(135deg, #6366f1, #ec4899); }
+    .t4 .cta-btn { box-shadow: 0 9px 22px rgba(99,102,241,0.28); }
+    .t4 .status-pill { background: linear-gradient(135deg, #ede9fe, #fce7f3); color: #6d28d9; border: 1px solid rgba(139,92,246,0.22); }
+    .t4 .pulse-dot { background: #8b5cf6; }
+    .t4 .hero { background: rgba(255,255,255,0.85); border: 1px solid #eadffb; border-radius: 22px; box-shadow: 0 10px 30px rgba(139,92,246,0.09); }
+    .t4 .eyebrow { color: #7c3aed; }
+    .t4 .date-pill-hero { background: #f3e8ff; color: #6d28d9; border: 1px solid #e9d5ff; }
+    .t4 .weather-pill { background: linear-gradient(135deg, rgba(243,232,255,0.92), rgba(252,231,243,0.82)); border: 1px solid #e9d5ff; color: #5b21b6; }
+    .t4 .sum-box { background: linear-gradient(135deg, rgba(237,233,254,0.68), rgba(252,231,243,0.62)); border: 1px solid #e9d5ff; }
+    .t4 .sum-v { color: #6d28d9; }
+    .t4 .sum-ok { color: #db2777; }
+    .t4 .act-btn { background: rgba(248,245,255,0.92); border: 1px solid #e6dcfb; color: #3b2d63; }
+    .t4 .fold-pill { background: #f3e8ff; color: #6d28d9; }
+    .t4 .stack-wrap::before, .t4 .stack-wrap::after { background: #fff; border: 1px solid #e6dcfb; }
+    .t4 .cover-card, .t4 .mini-card { background: rgba(255,255,255,0.92); border: 1px solid #e6dcfb; border-radius: 18px; box-shadow: 0 8px 22px rgba(139,92,246,0.08); }
+    .t4 .cover-tag, .t4 .idx, .t4 .cat-b { background: #f3e8ff; color: #6d28d9; }
+    .t4 .dt-b { background: #312e81; }
+    .t4 .amt-b { background: #fce7f3; color: #be185d; }
+    .t4 .expand-bar { background: rgba(243,232,255,0.62); border: 1px dashed rgba(139,92,246,0.42); color: #6d28d9; }
+    .t4 .tabbar { background: rgba(255,255,255,0.88); border: 1px solid #e6dcfb; box-shadow: 0 10px 28px rgba(139,92,246,0.14); }
+    .t4 .tab { color: #7c7596; }
+    .t4 .tab.active { color: #6d28d9; background: rgba(243,232,255,0.82); }
   </style>
 </head>
 <body>
-  <div class="page-head">
-    <h1>出差发票助手 · 亮色文艺 UI 设计方案对比</h1>
-    <p>3 套风格均 100% 保留现有全部功能（上传/ZIP/邮箱/轨迹排序/长按拖动/原版无损合并），背景带呼吸水彩光晕与灵动微交互，选好哪套我直接实装到正式 App！</p>
-    <div class="mobile-switcher">
-      <button class="sw-btn active" onclick="showTheme(0, this)">方案 A · 晨雾青瓷</button>
-      <button class="sw-btn" onclick="showTheme(1, this)">方案 B · 暖阳手账</button>
-      <button class="sw-btn" onclick="showTheme(2, this)">方案 C · 晴空微风</button>
+  <div class="top-bar">
+    <h1>出差发票助手 · 4 套高定 UI 主题交互预览</h1>
+    <p>100% 基于当前 v28 全部功能（目的地地标背景 · 动态 SVG 天气 · 出差日期胶囊 · 封面折叠堆叠 · 一键展开），点上方按钮可实时切换城市地标与天气状态体验！</p>
+    <div class="ctrl-strip">
+      <button class="ctrl-btn active" onclick="setCity('shanghai', this)">上海 · 东方明珠（晴 21°C）</button>
+      <button class="ctrl-btn" onclick="setCity('beijing', this)">北京 · 故宫天坛（多云 9°C）</button>
+      <button class="ctrl-btn" onclick="setCity('guangzhou', this)">广州 · 广州塔（小雨 19°C）</button>
     </div>
   </div>
 
-  <div class="grid" id="showcase"></div>
+  <div class="grid" id="grid"></div>
 
   <script>
+    const CITIES = {
+      shanghai: {
+        name: "上海",
+        en: "SHANGHAI · 东方明珠 · 外滩",
+        temp: "21°C 晴",
+        sub: "15°~23° · 湿度52%",
+        weatherSvg: `<svg class="w-svg" viewBox="0 0 28 28" fill="none"><g class="w-rays" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"><line x1="14" y1="2.5" x2="14" y2="5.5"/><line x1="14" y1="22.5" x2="14" y2="25.5"/><line x1="2.5" y1="14" x2="5.5" y2="14"/><line x1="22.5" y1="14" x2="25.5" y2="14"/><line x1="5.9" y1="5.9" x2="8" y2="8"/><line x1="20" y1="20" x2="22.1" y2="22.1"/><line x1="22.1" y1="5.9" x2="20" y2="8"/><line x1="8" y1="20" x2="5.9" y2="22.1"/></g><circle cx="14" cy="14" r="5.4" fill="#f59e0b"/></svg>`,
+        skyline: `
+          <rect x="34" y="138" width="62" height="92" rx="2"/><rect x="48" y="98" width="34" height="40"/><polygon points="48,98 65,70 82,98"/>
+          <line x1="290" y1="16" x2="290" y2="54" stroke="currentColor" stroke-width="4"/><circle cx="290" cy="60" r="8"/><rect x="285" y="66" width="10" height="22"/><circle cx="290" cy="96" r="16"/><rect x="282" y="110" width="5" height="44"/><rect x="293" y="110" width="5" height="44"/><circle cx="290" cy="160" r="22"/><path d="M274 178 L256 230 L268 230 L282 182 Z"/><path d="M306 178 L324 230 L312 230 L298 182 Z"/>
+          <rect x="366" y="112" width="48" height="118"/><rect x="372" y="88" width="36" height="24"/><rect x="378" y="68" width="24" height="20"/>
+          <path d="M446 230 L454 56 L504 56 L512 230 Z"/><rect x="466" y="72" width="26" height="16" rx="2" fill="#fff" opacity="0.7"/>
+          <path d="M548 230 Q552 120 568 26 L596 36 Q612 125 616 230 Z"/><rect x="638" y="132" width="42" height="98"/><rect x="692" y="148" width="52" height="82"/>`,
+      },
+      beijing: {
+        name: "北京",
+        en: "BEIJING · 故宫 · 天坛 · CBD",
+        temp: "9°C 多云",
+        sub: "2°~11° · 湿度38%",
+        weatherSvg: `<svg class="w-svg" viewBox="0 0 28 28" fill="none"><circle cx="17.5" cy="10" r="4.6" fill="#fbbf24"/><path class="w-cloud" d="M8.5 21.5h11a4 4 0 0 0 .5-7.95A5.5 5.5 0 0 0 9.4 12.2 4.2 4.2 0 0 0 8.5 21.5Z" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/></svg>`,
+        skyline: `
+          <rect x="52" y="196" width="116" height="34"/><rect x="64" y="180" width="92" height="16"/><path d="M58 180 Q110 156 162 180 Z"/><rect x="78" y="156" width="64" height="14"/><path d="M70 156 Q110 134 150 156 Z"/><path d="M84 132 Q110 104 136 132 Z"/>
+          <rect x="206" y="176" width="218" height="54"/><rect x="228" y="148" width="174" height="28"/><path d="M202 152 Q232 140 248 134 H382 Q398 140 428 152 L416 160 H214 Z"/><rect x="252" y="118" width="126" height="18"/><path d="M232 122 Q262 104 282 96 H348 Q368 104 398 122 L384 128 H246 Z"/>
+          <path d="M472 230 L492 108 L536 108 L528 144 L548 144 L558 108 L586 108 L602 230 L574 230 L564 166 L516 166 L504 230 Z"/>
+          <path d="M642 230 Q658 140 656 90 Q654 58 648 34 H706 Q700 58 698 90 Q696 140 712 230 Z"/>`,
+      },
+      guangzhou: {
+        name: "广州",
+        en: "GUANGZHOU · 广州塔 · 珠江",
+        temp: "19°C 小雨",
+        sub: "16°~22° · 湿度78%",
+        weatherSvg: `<svg class="w-svg" viewBox="0 0 28 28" fill="none"><path class="w-cloud" d="M7.5 16.5h12.5a3.6 3.6 0 0 0 .4-7.16A5.2 5.2 0 0 0 10.2 8.2 3.8 3.8 0 0 0 7.5 16.5Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/><g stroke="#0ea5e9" stroke-width="1.8" stroke-linecap="round"><line class="w-drop" x1="10" y1="18.5" x2="8.8" y2="22.5"/><line class="w-drop d2" x1="15" y1="18.5" x2="13.8" y2="22.5"/><line class="w-drop" x1="19.5" y1="18.5" x2="18.3" y2="22.5"/></g></svg>`,
+        skyline: `
+          <rect x="46" y="146" width="52" height="84"/><rect x="112" y="114" width="56" height="116"/><path d="M196 230 Q200 120 212 66 L252 66 Q264 120 268 230 Z"/>
+          <line x1="398" y1="12" x2="398" y2="66" stroke="currentColor" stroke-width="4"/><path d="M362 230 Q384 146 382 118 Q380 94 374 66 H422 Q416 94 414 118 Q412 146 434 230 Z"/>
+          <path d="M512 230 V62 H554 V84 H568 V112 H580 V230 Z"/><path d="M600 218 Q686 130 772 218" stroke="currentColor" stroke-width="6" fill="none"/><rect x="598" y="216" width="178" height="14"/>`,
+      },
+    };
+
     const THEMES = [
-      {
-        cls: "theme-a",
-        code: "方案 A",
-        tagStyle: "background:#dff4f0;color:#0f6b5f;",
-        title: "晨雾青瓷 · 玻璃水彩",
-        sub: "清新通透 · 磨砂玻璃卡片 · 诗意宋体标题 · 呼吸青瓷绿 · 悬浮底栏",
-        navCls: "floating",
-      },
-      {
-        cls: "theme-b",
-        code: "方案 B",
-        tagStyle: "background:#e8f3ec;color:#23533d;",
-        title: "暖阳手账 · 纸墨旅途",
-        sub: "温润米白水彩纸底 · 莫兰迪森林绿 + 暖陶土 · 书卷宋体 · 旅行手账质感",
-        navCls: "full",
-      },
-      {
-        cls: "theme-c",
-        code: "方案 C",
-        tagStyle: "background:#e0f2fe;color:#0369a1;",
-        title: "晴空微风 · 灵动流体",
-        sub: "晴空淡蓝薄荷樱花三色弥散光 · 蓝绿渐变灵动按钮 · 悬浮胶囊底栏",
-        navCls: "floating",
-      },
+      { cls: "t1", tag: "主题 1", tagStyle: "background:#e0f2fe;color:#0369a1;", name: "晴空微风", desc: "晴空蓝绿渐变 · 现代商旅通透感（当前线上风格基准）" },
+      { cls: "t2", tag: "主题 2", tagStyle: "background:#dff4f0;color:#0f6b5f;", name: "晨雾青瓷", desc: "东方青瓷淡玉绿 · 思源宋体文艺标题 · 雅致静谧" },
+      { cls: "t3", tag: "主题 3", tagStyle: "background:#f3eadb;color:#6e472b;", name: "暖阳手账", desc: "京都米白手账纸底 · 森林绿+暖陶土 · 虚线票根质感" },
+      { cls: "t4", tag: "主题 4", tagStyle: "background:#f3e8ff;color:#6d28d9;", name: "樱雪浮光", desc: "淡樱粉/薰衣草紫珍珠柔光 · 轻奢灵动现代感" },
     ];
 
-    const root = document.getElementById("showcase");
-    root.innerHTML = THEMES.map((t, i) => `
-      <div class="col ${i === 0 ? "mobile-show" : ""}" data-idx="${i}">
-        <div class="cap">
-          <div class="cap-top">
-            <span class="cap-tag" style="${t.tagStyle}">${t.code}</span>
-            <span class="cap-title">${t.title}</span>
-          </div>
-          <div class="cap-sub">${t.sub}</div>
-        </div>
+    let curCity = "shanghai";
+    const foldedState = [true, true, true, true];
 
-        <div class="phone ${t.cls}">
-          <div class="orb orb-1"></div>
-          <div class="orb orb-2"></div>
-          <div class="orb orb-3"></div>
-
-          <div class="screen">
-            <div class="sb"><span>9:41</span><span>5G · 97%</span></div>
-
-            <div class="app-head">
-              <div class="brand">
-                <div class="logo">
-                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
-                </div>
-                <div>
-                  <div class="app-title">出差发票助手</div>
-                  <div class="app-sub">原版无损 · 轨迹排序 · 自由拖动</div>
-                </div>
-              </div>
-              <div class="status-pill"><span class="pulse-dot"></span>出差中 · 上海</div>
+    function render() {
+      const C = CITIES[curCity];
+      document.getElementById("grid").innerHTML = THEMES.map((T, idx) => `
+        <div class="col">
+          <div class="cap">
+            <div class="cap-row">
+              <span class="cap-tag" style="${T.tagStyle}">${T.tag}</span>
+              <span class="cap-name">${T.name}</span>
             </div>
-
-            <div class="hero-card">
-              <div class="hero-top">
-                <div>
-                  <div class="trip-name">上海出差</div>
-                  <div class="trip-meta">出发 2026-11-30 · 共 7 张票据</div>
-                </div>
-                <button class="end-btn">结束封存</button>
-              </div>
-
-              <div class="sum-box">
-                <div>
-                  <div class="sum-label">预计报销总额（水单/行程单不重复计入）</div>
-                  <div class="sum-num">¥ 825.32</div>
-                </div>
-                <span class="sum-ok">✓ 已校验</span>
-              </div>
-
-              <div class="act-grid">
-                <button class="act-btn">上传发票 / ZIP / 照片</button>
-                <button class="act-btn">同步邮箱</button>
-                <button class="act-btn">轨迹排序</button>
-                <button class="act-btn">原文件预览合集</button>
-              </div>
-
-              <button class="cta-btn">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                生成原版无损合并 PDF
-              </button>
-            </div>
-
-            <div class="list-head">
-              <span class="list-title">行动轨迹清单 (7)</span>
-              <span class="list-tip">按住 ⋮⋮ 自由拖动调序</span>
-            </div>
-
-            <div class="day-div">2026-11-30 行踪轨迹 · 去程交通 → 当晚酒店+水单</div>
-
-            <div class="inv-card">
-              <div class="inv-r1">
-                <div class="inv-left">
-                  <span class="grip">⋮⋮</span>
-                  <span class="dt-pill">11-30 10:28</span>
-                  <span class="cat-pill">过路费</span>
-                </div>
-                <span class="amt-pill">¥28.00</span>
-              </div>
-              <div class="inv-r2">
-                <span class="inv-name">沪宁高速通行费_5d9dd.pdf</span>
-                <div class="mini-row">
-                  <button class="mini" title="预览">👁</button>
-                  <button class="mini" title="删除">✕</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="inv-card">
-              <div class="inv-r1">
-                <div class="inv-left">
-                  <span class="grip">⋮⋮</span>
-                  <span class="dt-pill">12-01 08:24</span>
-                  <span class="cat-pill">酒店发票</span>
-                </div>
-                <span class="amt-pill">¥386.32</span>
-              </div>
-              <div class="inv-r2">
-                <span class="inv-name">dzfp_全季上海环球港_电子发票.pdf</span>
-                <div class="mini-row">
-                  <button class="mini" title="预览">👁</button>
-                  <button class="mini" title="删除">✕</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="inv-card aux">
-              <div class="inv-r1">
-                <div class="inv-left">
-                  <span class="grip">⋮⋮</span>
-                  <span class="dt-pill">11-30 入住</span>
-                  <span class="cat-pill">酒店水单 · 辅助</span>
-                </div>
-                <span class="amt-pill" style="opacity:0.65;">¥386.32</span>
-              </div>
-              <div class="inv-r2">
-                <span class="inv-name">全季环球港_结账单(A4无损).pdf</span>
-                <div class="mini-row">
-                  <button class="mini" title="预览">👁</button>
-                  <button class="mini" title="删除">✕</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="fuel-div">⛽ 油票汇总 · 按开票日期统一置底（2 张）</div>
+            <div class="cap-desc">${T.desc}</div>
           </div>
 
-          <div class="tabbar ${t.navCls}">
-            <div class="tab active">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-              <span>出差行程</span>
+          <div class="phone ${T.cls}">
+            <div class="orb orb-1"></div>
+            <div class="orb orb-2"></div>
+            <div class="orb orb-3"></div>
+            <svg class="skyline-bg" viewBox="0 0 800 1200" fill="none" preserveAspectRatio="xMidYMid slice">
+              <path d="M-40 240 Q 260 60 520 210 T 860 120" stroke="currentColor" stroke-width="1.3" stroke-dasharray="5 7" opacity="0.16"/>
+              <g opacity="0.125" transform="translate(0 940)">${C.skyline}</g>
+            </svg>
+
+            <div class="screen">
+              <div class="sb"><span>9:41</span><span>5G · 92%</span></div>
+
+              <div class="app-head">
+                <div class="brand">
+                  <div class="logo">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8M8 17h5"/></svg>
+                  </div>
+                  <div>
+                    <div class="app-title">出差发票助手</div>
+                    <div class="app-sub">商旅原版无损 · 轨迹排序 · 自由拖动</div>
+                  </div>
+                </div>
+                <div class="status-pill"><span class="pulse-dot"></span>出差中·${C.name}</div>
+              </div>
+
+              <div class="hero">
+                <div class="hero-top">
+                  <div>
+                    <div class="eyebrow">${C.en}</div>
+                    <div class="trip-name">${C.name}出差</div>
+                    <div class="date-pill-hero">📅 出差日期：12月7日 — 12月8日</div>
+                  </div>
+                  <div class="hero-right">
+                    <div class="weather-pill">
+                      ${C.weatherSvg}
+                      <div class="w-col">
+                        <span class="w-main">${C.name} ${C.temp}</span>
+                        <span class="w-sub">${C.sub}</span>
+                      </div>
+                    </div>
+                    <span class="end-btn">结束封存</span>
+                  </div>
+                </div>
+
+                <div class="sum-box">
+                  <div>
+                    <div class="sum-l">预计报销总额（水单/行程单不重复计入）</div>
+                    <div class="sum-v">¥ 825.32</div>
+                  </div>
+                  <span class="sum-ok">✓ 已校验</span>
+                </div>
+
+                <div class="act-grid">
+                  <button class="act-btn">📤 上传发票 / 照片</button>
+                  <button class="act-btn">📧 同步多邮箱</button>
+                  <button class="act-btn">🧭 轨迹排序</button>
+                  <button class="act-btn">👁 原文件预览</button>
+                </div>
+
+                <button class="cta-btn">⚡ 生成原版无损合并 PDF</button>
+              </div>
+
+              <div class="list-head">
+                <span class="list-title">发票轨迹清单 (7 张)</span>
+                <button class="fold-pill" onclick="toggleFold(${idx})">${foldedState[idx] ? "展开全部 (7张) ▾" : "收起只看封面 ▴"}</button>
+              </div>
+
+              ${foldedState[idx] ? `
+                <div class="stack-wrap">
+                  <div class="cover-card">
+                    <div class="cover-top">
+                      <span class="cover-tag">📑 报销合集封面 · 共 7 张</span>
+                      <span class="cover-dt">12月7日 — 12月8日</span>
+                    </div>
+                    <div class="meta-row">
+                      <span class="idx">1</span>
+                      <span class="dt-b">12-07 10:28</span>
+                      <span class="cat-b">🛣️ 过路费</span>
+                      <span class="amt-b">¥28.00</span>
+                    </div>
+                    <div class="fn">沪宁高速通行费电子票据_5d9dd.pdf</div>
+                    <div class="fold-hint">已折叠其余 6 张（含酒店发票+水单、返程过路费+行程单、油票置底）</div>
+                    <button class="expand-bar" onclick="toggleFold(${idx})">点击展开查看全部 7 张票据 ▾</button>
+                  </div>
+                </div>
+              ` : `
+                <div class="expanded-list">
+                  <div class="mini-card">
+                    <div class="meta-row"><span class="idx">1</span><span class="dt-b">12-07 10:28</span><span class="cat-b">🛣️ 过路费</span><span class="amt-b">¥28.00</span></div>
+                    <div class="fn">沪宁高速通行费电子票据_5d9dd.pdf</div>
+                  </div>
+                  <div class="mini-card">
+                    <div class="meta-row"><span class="idx">2</span><span class="dt-b">12-08 08:24</span><span class="cat-b">🏨 酒店发票</span><span class="amt-b">¥386.32</span></div>
+                    <div class="fn">dzfp_全季酒店_住宿电子发票.pdf</div>
+                  </div>
+                  <div class="mini-card" style="margin-left:12px;opacity:0.86;">
+                    <div class="meta-row"><span class="idx">3</span><span class="dt-b">12-07 入住</span><span class="cat-b">🧾 酒店水单</span><span class="amt-b">¥386.32</span></div>
+                    <div class="fn">全季酒店结账单(A4无损).pdf</div>
+                  </div>
+                </div>
+              `}
             </div>
-            <div class="tab">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-              <span>已封存</span>
-            </div>
-            <div class="tab">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-              <span>邮箱/设置</span>
+
+            <div class="tabbar">
+              <div class="tab active"><span>✈️</span><span>出差行程</span></div>
+              <div class="tab"><span>📦</span><span>已封存</span></div>
+              <div class="tab"><span>📧</span><span>邮箱/设置</span></div>
             </div>
           </div>
         </div>
-      </div>
-    `).join("");
-
-    function showTheme(idx, btn) {
-      document.querySelectorAll(".sw-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.querySelectorAll(".col").forEach((c) => {
-        c.classList.toggle("mobile-show", Number(c.dataset.idx) === idx);
-      });
+      `).join("");
     }
+
+    function setCity(city, btn) {
+      curCity = city;
+      document.querySelectorAll(".ctrl-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      render();
+    }
+
+    function toggleFold(idx) {
+      foldedState[idx] = !foldedState[idx];
+      render();
+    }
+
+    render();
   </script>
 </body>
 </html>
